@@ -34,10 +34,12 @@ Needs: `ffmpeg` and `uv` (brew install ffmpeg). Transcription uses `mlx-whisper`
    - Paste your lines (one caption each), then press **Auto-sync**: Whisper is handed your exact lines and only works out *when* each one is sung (forced alignment), so repeated lines like "Now you…" land in the right place. A normal Whisper pass first finds lines it clearly hears, which lets it jump over instrumental breaks, and silent parts are skipped. Section labels like `[Chorus]` are skipped, and removed when you paste. Lines it couldn't hear get grey, guessed times; check those. Times you set yourself are kept.
    - Or time them by hand with **Tap to sync**: the video plays, and you press `Space` when each line starts (`⌫` undoes a tap, `Esc` stops and ends the last line).
    - You can also type times, set a line to the playhead, or import a timed `.lrc` / `.srt` file. **Export .lrc** saves the lines.
-   - On the Short tab, choose **From my lyrics** to use them. The words light up karaoke-style.
+   - Once you have synced lyrics, shorts use them for captions instead of the transcript (people add lyrics because the transcript is wrong). A short where you picked **From transcript** on the Short tab keeps that choice; the My lyrics panel then shows **Use my lyrics on all shorts**. The words light up karaoke-style.
    - Tick **No punctuation** (in My lyrics) to show the captions without punctuation and symbols (`. , ! ? " * …`, Urdu `۔ ، ؟`, emoji). Apostrophes inside words stay ("don't"). Only the captions change; your lyrics text stays as you typed it.
 8. **Fix captions** in "Edit caption text" on the Short tab. Corrections go into the transcript, so every short gets them.
 9. **Render** gives you a 1080×1920 H.264/AAC MP4 that works on all three platforms. The **Post text** tab holds the title, description and hashtags for each platform. The first time you render a video, a Finder window asks **where to save** (change it any time under the Render button, or open the folder). Files are named after the video: `aye watan_r_1.mp4`, `aye watan_r_2.mp4`… where the number is the short's #. Rendering a short again replaces its file. While shorts render, a panel in the bottom-right corner shows each one with a picture, a live bar and where it's saved (Watch, Open folder, Try again). Shrink it to a pill with **–**.
+
+**Undo / redo:** ↶ ↷ next to *+ New short*, or ⌘Z / ⇧⌘Z (Ctrl+Z / Ctrl+Y). It covers the shorts (times, moving, adding, deleting, titles, templates, positions, post text) and your lyrics (edits, timing, Auto-sync). Quick repeats like one drag count as one step. Rendered videos and the channel settings are not undone; a deleted short that comes back keeps its saved video.
 
 ## AI chat
 

@@ -2,12 +2,12 @@ import { api, esc, toast, fmt, parseTime, debounce, uploadFile } from './util.js
 import { BUILTIN, normalize, deepMerge, clone } from './templates.js';
 import {
   W, H, newCanvas, resolveAssets, drawUnder, drawOver, drawBlurBase, drawVideoFrame,
-  captionChunks, captionAt, drawCaption, clipChunks, syncedLyrics, layoutBoxes,
+  captionChunks, captionAt, drawCaption, clipChunks, syncedLyrics, layoutBoxes, capSource,
 } from './render.js';
 import { buildRenderForm } from './export.js';
 import { renderDesignForm, setPath, getPath, SCHEMA } from './design.js';
 import { openSettings, activeConnectionLabel } from './settings.js';
-import { initLyrics, resetLyricsView, renderLyrics, highlightLyrics, lyricsKey, autoState, focusLyricAt } from './lyrics.js';
+import { initLyrics, resetLyricsView, renderLyrics, highlightLyrics, lyricsKey, autoState, focusLyricAt, lyricsRestored } from './lyrics.js';
 import { initStageEdit, refreshStageEdit } from './stage-edit.js';
 import { initRenderQueue, rqStart, rqPreparing, rqPosted, rqFailed, rqUpdate, rqReset, rqBusy } from './render-queue.js';
 
@@ -89,6 +89,7 @@ async function openProject(id) {
   resetLyricsView();
   rqReset();
   S.view = null;
+  resetHistory();
   autoState();
   $('chatLog').innerHTML = '';
   location.hash = `p/${id}`;
@@ -145,6 +146,7 @@ function renderAll() {
 
 function renderClips() {
   renderApplySeg();
+  updateLyricsHint();
   const list = $('clipList');
   const clips = S.project.clips;
   list.innerHTML = clips.length ? clips.map((c, i) => `
@@ -312,7 +314,7 @@ function renderInspector() {
 function updateCapNote() {
   const c = selClip();
   if (!c) return;
-  const src = c.caption_source || 'transcript';
+  const src = capSource(S.project, c);
   $('capSrc').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === src));
   $('capSrc').hidden = c.captions === false;
   let note = '';
@@ -329,7 +331,7 @@ function renderCaptionEditor() {
   const c = selClip();
   const box = $('capEdit');
   const tr = S.project.transcript || {};
-  if (!c || tr.status !== 'done' || c.captions === false || c.caption_source === 'lyrics') { box.hidden = true; return; }
+  if (!c || tr.status !== 'done' || c.captions === false || capSource(S.project, c) === 'lyrics') { box.hidden = true; return; }
   if (box.contains(document.activeElement)) return; // don't wipe a line being typed
   const tpl = effective(c);
   const chunks = captionChunks(tr, c, tpl.captions.maxWords);
@@ -506,6 +508,7 @@ const saveOverrides = debounce(() => {
     if (c) api(`/api/projects/${S.project.id}/clips/${id}`, { method: 'PATCH', body: { overrides: c.overrides } });
   }
   unsaved.clear();
+  committed('overrides');
   thumbsLater();
 }, 500);
 
@@ -595,6 +598,7 @@ function renderPost() {
       el.querySelectorAll('[data-f]').forEach((i) => { fields[i.dataset.f] = i.value; });
       c.copy = { ...(c.copy || {}), [pid]: fields };
       api(`/api/projects/${S.project.id}/clips/${c.id}`, { method: 'PATCH', body: { copy: { [pid]: fields } } });
+      committed(`copy:${c.id}:${pid}`);
     }, 500);
     el.querySelectorAll('[data-f]').forEach((i) => { i.oninput = save; });
     el.querySelector('.copy').onclick = () => {
@@ -606,13 +610,85 @@ function renderPost() {
 }
 
 // ---------------- clip actions ----------------
-async function patchClip(id, body) {
+async function patchClip(id, body, kind) {
   const updated = await api(`/api/projects/${S.project.id}/clips/${id}`, { method: 'PATCH', body });
   const i = S.project.clips.findIndex((c) => c.id === id);
   if (i >= 0) S.project.clips[i] = { ...S.project.clips[i], ...updated };
+  committed(kind || `clip:${id}:${Object.keys(body).sort().join(',')}`);
   renderClips(); renderTimeline(); renderInspector(); highlightTranscript(); refreshStageEdit();
   S.dirty = true;
   return updated;
+}
+
+// ---------------- undo / redo ----------------
+// `base` is how the shorts and lyrics looked after the last saved change. Each new save
+// pushes the old base onto the undo list, so edits made in place (dragging) are covered too.
+// Quick repeats of the same kind of change (a drag, scrolling a time) become one step.
+const hist = { undo: [], redo: [], base: null, kind: '', at: 0, renders: {} };
+function snapshot() {
+  const p = S.project;
+  for (const c of p.clips) if (c.render) hist.renders[c.id] = c.render; // so a short brought back keeps its video
+  return JSON.stringify({
+    clips: p.clips.map(({ render, ...c }) => c),
+    lyrics: { lines: (p.lyrics?.lines || []).map((l) => ({ ...l })), plain: !!p.lyrics?.plain },
+  });
+}
+function resetHistory() { hist.undo = []; hist.redo = []; hist.renders = {}; hist.base = S.project ? snapshot() : null; hist.kind = ''; updateUndoBtns(); }
+function committed(kind = '') {
+  if (!S.project || hist.restoring) return;
+  const now = snapshot();
+  if (now === hist.base) return;
+  const t = Date.now();
+  const merge = kind && kind === hist.kind && t - hist.at < 1500 && hist.undo.length;
+  if (!merge) { hist.undo.push(hist.base); if (hist.undo.length > 100) hist.undo.shift(); }
+  hist.redo = [];
+  hist.base = now; hist.kind = kind; hist.at = t;
+  updateUndoBtns();
+}
+async function undoRedo(dir) {
+  if (!S.project || hist.busy) return;
+  const from = dir === 'undo' ? hist.undo : hist.redo;
+  const to = dir === 'undo' ? hist.redo : hist.undo;
+  const target = from.pop();
+  if (!target) { toast(dir === 'undo' ? 'Nothing to undo' : 'Nothing to redo'); return; }
+  hist.busy = true;
+  try {
+    const body = JSON.parse(target);
+    for (const c of body.clips) if (hist.renders[c.id]) c.render = hist.renders[c.id];
+    const r = await api(`/api/projects/${S.project.id}/undo-state`, { method: 'PUT', body });
+    to.push(hist.base);
+    S.project.clips = r.clips;
+    S.project.lyrics = r.lyrics;
+    hist.base = snapshot(); hist.kind = '';
+    if (!S.project.clips.some((c) => c.id === S.selected)) S.selected = S.project.clips[0]?.id || null;
+    S.lyVersion++;
+    hist.restoring = true;
+    renderAll(); lyricsRestored(); refreshStageEdit(); rqUpdate();
+    hist.restoring = false;
+    toast(dir === 'undo' ? 'Undone' : 'Redone');
+  } catch (e) {
+    from.push(target);
+    toast(e.message, true);
+  } finally { hist.busy = false; updateUndoBtns(); }
+}
+function updateUndoBtns() {
+  $('undoBtn').disabled = !hist.undo.length;
+  $('redoBtn').disabled = !hist.redo.length;
+}
+
+// Shorts still set to the transcript while you have your own synced lyrics: offer to switch.
+function updateLyricsHint() {
+  const box = $('lyUseHint');
+  if (!box || !S.project) return;
+  const n = syncedLyrics(S.project.lyrics).length;
+  const on = S.project.clips.filter((c) => c.captions !== false && capSource(S.project, c) === 'transcript');
+  box.hidden = !n || !on.length;
+  if (!box.hidden) $('lyUseText').textContent = `${on.length} short${on.length > 1 ? 's' : ''} still show${on.length > 1 ? '' : 's'} the transcript, not these lyrics.`;
+}
+async function useLyricsEverywhere() {
+  const on = S.project.clips.filter((c) => c.captions !== false && capSource(S.project, c) === 'transcript');
+  for (const c of on) await patchClip(c.id, { caption_source: 'lyrics' }, 'use-lyrics');
+  toast(`${on.length} short${on.length > 1 ? 's' : ''} now use your lyrics`);
 }
 
 async function addClip(body) {
@@ -622,6 +698,7 @@ async function addClip(body) {
   if (!body.caption_source && syncedLyrics(S.project.lyrics).length && S.project.transcript?.status !== 'done') body.caption_source = 'lyrics';
   const clip = await api(`/api/projects/${S.project.id}/clips`, { method: 'POST', body });
   S.project.clips.push(clip);
+  committed('add');
   selectClip(clip.id, true);
   return clip;
 }
@@ -652,6 +729,7 @@ function newClipAt(start) {
 async function deleteClip(id) {
   await api(`/api/projects/${S.project.id}/clips/${id}`, { method: 'DELETE' });
   S.project.clips = S.project.clips.filter((c) => c.id !== id);
+  committed('delete');
   if (S.selected === id) S.selected = S.project.clips[0]?.id || null;
   renderAll();
 }
@@ -745,7 +823,7 @@ function loop() {
   if (cache.over) pctx.drawImage(cache.over, 0, 0);
 
   if (c.captions !== false) {
-    const ck = JSON.stringify([c.start, c.end, tpl.captions.maxWords, c.caption_source, S.project.transcript?.status, S.trVersion, S.lyVersion]);
+    const ck = JSON.stringify([c.start, c.end, tpl.captions.maxWords, capSource(S.project, c), S.project.transcript?.status, S.trVersion, S.lyVersion]);
     if (capCache.key !== ck) { capCache.key = ck; capCache.chunks = clipChunks(S.project, c, tpl); }
     const t = video.currentTime - c.start;
     let cap = captionAt(capCache.chunks, t, tpl);
@@ -1349,8 +1427,12 @@ function wireStatic() {
   wireTimeline();
   initLyrics({
     S, video, seek,
-    changed: () => { S.lyVersion++; S.dirty = true; updateCapNote(); },
+    changed: () => { S.lyVersion++; S.dirty = true; updateCapNote(); updateLyricsHint(); },
+    committed: (kind) => committed(kind),
   });
+  $('undoBtn').onclick = () => undoRedo('undo');
+  $('redoBtn').onclick = () => undoRedo('redo');
+  $('lyUseBtn').onclick = () => useLyricsEverywhere();
   initRenderQueue({
     project: () => S.project,
     retry: (c) => renderClip(c, true),
@@ -1368,7 +1450,7 @@ function wireStatic() {
     editCaption: () => {
       const c = selClip();
       if (!c) return;
-      if (c.caption_source === 'lyrics') { focusLyricAt(video.currentTime); return; }
+      if (capSource(S.project, c) === 'lyrics') { focusLyricAt(video.currentTime); return; }
       if (S.project.transcript?.status !== 'done') { toast('No transcript yet. Press Transcribe, or switch this short to your lyrics.'); return; }
       switchTab('short');
       const box = $('capEdit');
@@ -1401,6 +1483,11 @@ function wireStatic() {
   });
 
   document.addEventListener('keydown', (e) => {
+    // ⌘Z / Ctrl+Z undo, ⇧⌘Z / Ctrl+Y redo (text boxes keep their own undo)
+    if (S.project && (e.metaKey || e.ctrlKey) && !e.target.closest?.('input, textarea, select, dialog, [contenteditable]')) {
+      const k = e.key.toLowerCase();
+      if (k === 'z' || k === 'y') { e.preventDefault(); undoRedo(k === 'y' || e.shiftKey ? 'redo' : 'undo'); return; }
+    }
     if (S.project && !e.target.closest?.('input, textarea, dialog') && lyricsKey(e)) return;
     if (!S.project || e.target.closest?.('input, textarea, select, dialog') || e.metaKey || e.ctrlKey) return;
     const k = e.key.toLowerCase();

@@ -373,33 +373,78 @@ async def put_lyrics(pid: str, request: Request):
     if not isinstance(lines, list) or len(lines) > 3000:
         raise HTTPException(400, "lines must be a list (max 3000)")
 
-    def num(v, dur):
+    def fn(p):
+        keep_plain = plain if isinstance(plain, bool) else bool((p.get("lyrics") or {}).get("plain"))
+        p["lyrics"] = _clean_lyrics(lines, keep_plain, p["source"]["duration"])
+        return p["lyrics"]
+    return store.update_project(pid, fn)
+
+
+def _clean_lyrics(lines: list, plain: bool, dur: float) -> dict:
+    def num(v):
         try:
             v = float(v)
         except (TypeError, ValueError):
             return None
         return round(min(max(v, 0.0), dur), 3) if v == v else None
 
+    clean = []
+    for line in lines[:3000]:
+        if not isinstance(line, dict):
+            continue
+        text = str(line.get("text", "")).replace("\n", " ").strip()[:300]
+        if not text:
+            continue
+        item = {"text": text, "start": num(line.get("start")), "end": num(line.get("end"))}
+        if item["start"] is not None:
+            for flag in ("est", "heard"):  # est = guessed by auto-sync (greyed); heard = timed from audio
+                if line.get(flag) is True:
+                    item[flag] = True
+        clean.append(item)
+    out = {"lines": clean, "updated": time.time()}
+    if plain:
+        out["plain"] = True
+    return out
+
+
+@app.put("/api/projects/{pid}/undo-state")
+async def restore_state(pid: str, request: Request):
+    """Undo / redo: put the shorts and lyrics back the way they were. Render status and
+    files stay as they are now (they describe what is on disk)."""
+    body = await request.json()
+    clips, lyrics = body.get("clips"), body.get("lyrics")
+    if not isinstance(clips, list) or len(clips) > 500:
+        raise HTTPException(400, "clips must be a list")
+
     def fn(p):
         dur = p["source"]["duration"]
-        clean = []
-        for line in lines:
-            if not isinstance(line, dict):
+        now = {c["id"]: c for c in p["clips"]}
+        out = []
+        for snap in clips:
+            if not isinstance(snap, dict) or not isinstance(snap.get("id"), str):
                 continue
-            text = str(line.get("text", "")).replace("\n", " ").strip()[:300]
-            if not text:
+            cur = now.get(snap["id"])
+            clip = dict(cur) if cur else {"id": snap["id"], "title": "", "template_id": "midnight", "captions": True,
+                                           "copy": {}, "overrides": {}, "render": {"status": "none"}}
+            for k in CLIP_FIELDS:
+                if k in snap:
+                    clip[k] = snap[k]
+                elif k == "caption_source":
+                    clip.pop(k, None)
+            if isinstance(snap.get("num"), int):
+                clip["num"] = snap["num"]
+            if not cur and isinstance(snap.get("render"), dict):
+                clip["render"] = snap["render"]
+            try:
+                _clean_clip(clip, dur)
+            except ValueError:
                 continue
-            item = {"text": text, "start": num(line.get("start"), dur), "end": num(line.get("end"), dur)}
-            if item["start"] is not None:
-                for flag in ("est", "heard"):  # est = guessed by auto-sync (greyed); heard = timed from audio
-                    if line.get(flag) is True:
-                        item[flag] = True
-            clean.append(item)
-        keep_plain = plain if isinstance(plain, bool) else bool((p.get("lyrics") or {}).get("plain"))
-        p["lyrics"] = {"lines": clean, "updated": time.time()}
-        if keep_plain:
-            p["lyrics"]["plain"] = True
-        return p["lyrics"]
+            out.append(clip)
+        p["clips"] = out
+        _number_clips(p)
+        if isinstance(lyrics, dict) and isinstance(lyrics.get("lines"), list):
+            p["lyrics"] = _clean_lyrics(lyrics["lines"], lyrics.get("plain") is True, dur)
+        return {"clips": p["clips"], "lyrics": p.get("lyrics") or {"lines": []}}
     return store.update_project(pid, fn)
 
 

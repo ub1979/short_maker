@@ -367,10 +367,17 @@ export function lyricChunks(lyrics, clip) {
   return out.filter((c) => c.end > c.start);
 }
 
+// Which captions a short shows. A short you set yourself keeps its choice; otherwise your
+// own synced lyrics win over the transcript (people add lyrics because the transcript is wrong).
+export function capSource(project, clip) {
+  if (clip.caption_source === 'lyrics' || clip.caption_source === 'transcript') return clip.caption_source;
+  return syncedLyrics(project.lyrics).length ? 'lyrics' : 'transcript';
+}
+
 // Caption chunks for a short, from whichever source it uses.
 export function clipChunks(project, clip, tpl) {
   if (clip.captions === false) return [];
-  if ((clip.caption_source || 'transcript') === 'lyrics') return lyricChunks(project.lyrics, clip);
+  if (capSource(project, clip) === 'lyrics') return lyricChunks(project.lyrics, clip);
   if (project.transcript?.status === 'done') return captionChunks(project.transcript, clip, normalize(tpl).captions.maxWords);
   return [];
 }

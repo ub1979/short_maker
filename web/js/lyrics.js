@@ -49,6 +49,7 @@ async function startAuto() {
   all.forEach((l) => { if (!mine(l)) { l.start = null; l.end = null; delete l.est; delete l.heard; } });
   try {
     await api(`/api/projects/${ctx.S.project.id}/lyrics`, { method: 'PUT', body: { lines: all } });
+    ctx.committed?.('lyrics');
     ctx.S.project.lyrics_sync = await api(`/api/projects/${ctx.S.project.id}/lyrics/autosync`, { method: 'POST' });
     autoState();
   } catch (e) { toast(e.message, true); }
@@ -71,6 +72,7 @@ export function autoState(fresh) {
         toast(parts.join(' · '));
       } else if (r.status === 'error') toast(r.error, true);
       ctx.changed();
+      ctx.committed?.('autosync');
       updateCount();
       const list = $('lyList');
       if (list.contains(document.activeElement)) document.activeElement.blur();
@@ -111,6 +113,7 @@ const save = debounce(async () => {
   try {
     const r = await api(`/api/projects/${ctx.S.project.id}/lyrics`, { method: 'PUT', body: { lines: lines(), plain: !!ctx.S.project.lyrics?.plain } });
     ctx.S.project.lyrics.updated = r.updated;
+    ctx.committed?.('lyrics');
   } catch (e) { toast('Could not save lyrics: ' + e.message, true); }
 }, 400);
 
@@ -122,6 +125,9 @@ function changed(rerender = true) {
 }
 
 // ---------- list ----------
+// Undo / redo put the lyrics back: refresh the panel.
+export function lyricsRestored() { updateCount(); renderLyrics(); }
+
 export function renderLyrics() {
   $('lyPlain').checked = !!ctx.S.project?.lyrics?.plain;
   if ($('lyrics').hidden) return;

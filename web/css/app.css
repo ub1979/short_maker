@@ -436,3 +436,9 @@ kbd { font-family: var(--mono); font-size: 11px; border: 1px solid var(--line2);
 .rq.finished .rq-pbar i { background: var(--green); }
 @media (max-width: 600px) { .rq { right: 16px; left: 16px; width: auto; } }
 .rq .spin { display: inline-block; width: 13px; height: 13px; flex: none; border-radius: 50%; border: 2px solid var(--line2); border-top-color: var(--amber); animation: spin .8s linear infinite; }
+
+.icon-chip { padding-left: 10px; padding-right: 10px; font-size: 15px; line-height: 1; }
+.icon-chip:disabled { opacity: .3; cursor: default; }
+.ly-usehint { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 16px 8px; padding: 8px 12px; border: 1px solid var(--amber); border-radius: 8px; background: rgba(255,176,32,.08); font-size: 12.5px; }
+.ly-usehint span { flex: 1; min-width: 160px; }
+.ly-usehint .accent-btn { padding: 5px 12px; font-size: 12px; }
