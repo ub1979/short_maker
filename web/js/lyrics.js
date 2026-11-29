@@ -125,6 +125,9 @@ function changed(rerender = true) {
 }
 
 // ---------- list ----------
+// A lyric line was edited somewhere else (the Short tab): save and refresh.
+export function lyricsEdited() { changed(); }
+
 // Undo / redo put the lyrics back: refresh the panel.
 export function lyricsRestored() { updateCount(); renderLyrics(); }
 

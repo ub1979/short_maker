@@ -7,7 +7,7 @@ import {
 import { buildRenderForm } from './export.js';
 import { renderDesignForm, setPath, getPath, SCHEMA } from './design.js';
 import { openSettings, activeConnectionLabel } from './settings.js';
-import { initLyrics, resetLyricsView, renderLyrics, highlightLyrics, lyricsKey, autoState, focusLyricAt, lyricsRestored } from './lyrics.js';
+import { initLyrics, resetLyricsView, renderLyrics, highlightLyrics, lyricsKey, autoState, focusLyricAt, lyricsRestored, lyricsEdited } from './lyrics.js';
 import { initStageEdit, refreshStageEdit } from './stage-edit.js';
 import { initRenderQueue, rqStart, rqPreparing, rqPosted, rqFailed, rqUpdate, rqReset, rqBusy } from './render-queue.js';
 
@@ -331,8 +331,12 @@ function renderCaptionEditor() {
   const c = selClip();
   const box = $('capEdit');
   const tr = S.project.transcript || {};
-  if (!c || tr.status !== 'done' || c.captions === false || capSource(S.project, c) === 'lyrics') { box.hidden = true; return; }
+  if (c && c.captions !== false && capSource(S.project, c) === 'lyrics') { renderLyricEditor(c, box); return; }
+  box.classList.remove('lyr');
+  if (!c || tr.status !== 'done' || c.captions === false) { box.hidden = true; return; }
   if (box.contains(document.activeElement)) return; // don't wipe a line being typed
+  $('capTitle').textContent = 'Edit caption text';
+  $('capHint').textContent = 'Fix words Whisper got wrong. Press Enter or click away to save. Clear a line to remove that caption. Fixes apply to the transcript, so every short gets them.';
   const tpl = effective(c);
   const chunks = captionChunks(tr, c, tpl.captions.maxWords);
   const edited = new Set(tr.segments.filter((sg) => sg.edited).map((sg) => sg.start));
@@ -371,6 +375,104 @@ function renderCaptionEditor() {
       } catch (e) { toast(e.message, true); inp.value = original; }
     };
   });
+}
+
+// The short uses your lyrics: list its lines here so you can fix, delete or add them
+// without leaving the short. They are the same lines as in My lyrics.
+function renderLyricEditor(c, box) {
+  if (box.contains(document.activeElement)) return;
+  box.hidden = false;
+  box.classList.add('lyr');
+  $('capTitle').textContent = 'Edit lyrics in this short';
+  $('capHint').textContent = 'Change a line and press Enter or click away. ✕ (or clearing the text) deletes it. These are your My lyrics lines, so a change shows on every short that has that line. ⌘Z undoes.';
+  const all = S.project.lyrics.lines;
+  const timed = syncedLyrics(S.project.lyrics);
+  const inShort = timed.filter((l, i) => {
+    const next = timed[i + 1];
+    const end = Number.isFinite(l.end) && l.end > l.start ? l.end : next ? next.start : l.start + 4;
+    return end > c.start + 0.05 && l.start < c.end;
+  });
+  $('capCount').textContent = `(${inShort.length})`;
+  $('capList').innerHTML = inShort.map((l) => {
+    const i = all.indexOf(l);
+    return `<div class="caprow" data-li="${i}" data-rel="${Math.max(0, l.start - c.start)}">
+      <span class="ts" title="Jump here">${fmt(Math.max(0, l.start - c.start), 1)}</span>
+      <input dir="auto" value="${esc(l.text)}"><button class="capdel" title="Delete this line">&#10005;</button></div>`;
+  }).join('') + `<div class="capfoot">${inShort.length ? '' : '<span class="dim">No lyric lines in this short yet.</span>'}
+      <button class="small" id="capAddLine" title="Add a new lyric line starting at the playhead">+ Line at playhead</button>
+      <button class="link" id="capOpenLy">Open My lyrics</button></div>`;
+  const keep = (li) => all[li];
+  $('capList').querySelectorAll('.caprow').forEach((row) => {
+    const li = +row.dataset.li;
+    const line = keep(li);
+    const inp = row.querySelector('input');
+    const original = inp.value;
+    row.querySelector('.ts').onclick = () => seek(line.start + 0.01);
+    inp.onfocus = () => { S.clipPlay = false; video.pause(); seek(line.start + 0.01); };
+    inp.onkeydown = (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); inp.blur(); }
+      if (e.key === 'Escape') { inp.value = original; inp.blur(); }
+    };
+    inp.onblur = () => {
+      const text = inp.value.trim().replace(/\s+/g, ' ');
+      if (text === original) { if (!text) removeLyric(line); return; }
+      if (!text) { removeLyric(line); return; }
+      line.text = text;
+      lyricsEdited();
+      const again = $('capList').querySelector(`.caprow[data-li="${all.indexOf(line)}"]`);
+      if (again) { again.classList.add('saved'); setTimeout(() => again.classList.remove('saved'), 900); }
+    };
+    row.querySelector('.capdel').onmousedown = (e) => e.preventDefault(); // don't trigger the input's blur-save first
+    row.querySelector('.capdel').onclick = () => removeLyric(line);
+  });
+  $('capAddLine').onclick = () => {
+    const t = Math.max(c.start, Math.min(video.currentTime, c.end - 0.5));
+    let at = all.length;
+    for (let k = 0; k < all.length; k++) if (Number.isFinite(all[k].start) && all[k].start > t) { at = k; break; }
+    const line = { text: '', start: +t.toFixed(2), end: null };
+    all.splice(at, 0, line);
+    // show the new (still empty) row and let the user type; an empty line is dropped on blur
+    renderLyricEditorWith(c, box, line);
+  };
+  $('capOpenLy').onclick = () => focusLyricAt(video.currentTime);
+}
+function renderLyricEditorWith(c, box, line) {
+  // an empty line isn't "synced" text yet, so add a temporary row for it
+  const rel = Math.max(0, line.start - c.start);
+  const row = document.createElement('div');
+  row.className = 'caprow new';
+  row.innerHTML = `<span class="ts">${fmt(rel, 1)}</span><input dir="auto" placeholder="Type the line, then Enter"><button class="capdel" title="Cancel">&#10005;</button>`;
+  const rows = [...$('capList').querySelectorAll('.caprow')];
+  const after = rows.filter((r) => +r.dataset.rel <= rel).pop();
+  if (after) after.after(row); else $('capList').prepend(row);
+  const inp = row.querySelector('input');
+  const done = () => {
+    const text = inp.value.trim().replace(/\s+/g, ' ');
+    const all = S.project.lyrics.lines;
+    if (!text) { const k = all.indexOf(line); if (k >= 0) all.splice(k, 1); row.remove(); return; }
+    line.text = text;
+    lyricsEdited();
+    renderCaptionEditor();
+  };
+  inp.onkeydown = (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); inp.blur(); }
+    if (e.key === 'Escape') { inp.value = ''; inp.blur(); }
+  };
+  inp.onblur = done;
+  row.querySelector('.capdel').onmousedown = (e) => e.preventDefault();
+  row.querySelector('.capdel').onclick = () => { inp.value = ''; inp.blur(); done(); };
+  box.open = true;
+  inp.focus();
+}
+function removeLyric(line) {
+  const all = S.project.lyrics.lines;
+  const k = all.indexOf(line);
+  if (k < 0) return;
+  all.splice(k, 1);
+  if (document.activeElement && $('capEdit').contains(document.activeElement)) document.activeElement.blur();
+  lyricsEdited();
+  renderCaptionEditor();
+  toast('Line deleted. ⌘Z brings it back.');
 }
 
 function highlightCaptionRow() {
@@ -1427,7 +1529,7 @@ function wireStatic() {
   wireTimeline();
   initLyrics({
     S, video, seek,
-    changed: () => { S.lyVersion++; S.dirty = true; updateCapNote(); updateLyricsHint(); },
+    changed: () => { S.lyVersion++; S.dirty = true; updateCapNote(); updateLyricsHint(); renderCaptionEditor(); },
     committed: (kind) => committed(kind),
   });
   $('undoBtn').onclick = () => undoRedo('undo');

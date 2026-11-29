@@ -158,8 +158,8 @@
         <label class="toggle"><input type="checkbox" id="cCaptions" checked><span></span>Burn in captions <em class="dim" id="capNote"></em></label>
         <div class="seg capsrc" id="capSrc"><button data-v="transcript" class="on">From transcript</button><button data-v="lyrics">From my lyrics</button></div>
         <details class="capedit" id="capEdit" hidden>
-          <summary>Edit caption text <span class="dim mono" id="capCount"></span></summary>
-          <p class="hint">Fix words Whisper got wrong. Press Enter or click away to save. Clear a line to remove that caption. Fixes apply to the transcript, so every short gets them.</p>
+          <summary><span id="capTitle">Edit caption text</span> <span class="dim mono" id="capCount"></span></summary>
+          <p class="hint" id="capHint">Fix words Whisper got wrong. Press Enter or click away to save. Clear a line to remove that caption. Fixes apply to the transcript, so every short gets them.</p>
           <div class="caplist" id="capList"></div>
         </details>
         <div class="field-row">
