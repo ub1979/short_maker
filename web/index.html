@@ -67,13 +67,14 @@
         <div class="player-msg" id="playerMsg" hidden></div>
       </div>
       <div class="transport">
-        <button class="icon" id="playBtn" title="Play / pause (space)">&#9654;</button>
+        <button class="icon" id="playBtn" title="Play / pause (space). Plays only the selected short when the playhead is in it; click the timeline outside it to play the whole video.">&#9654;</button>
         <span class="mono tc" id="tc">00:00.0</span>
+        <span class="mono dim tcmode" id="tcMode"></span>
         <span class="spacer"></span>
         <button class="small" id="setIn" title="Set start of selected short here (I)">[ Start here</button>
         <button class="small" id="setOut" title="Set end of selected short here (O)">End here ]</button>
       </div>
-      <div class="timeline" id="timeline"><div class="tl-clips" id="tlClips"></div><div class="playhead" id="playhead"></div></div>
+      <div class="timeline" id="timeline" title="Drag a short to move it, drag its edges to change start and end, click to move the playhead"><div class="tl-clips" id="tlClips"></div><div class="playhead" id="playhead"></div></div>
       <div class="panel-head transcript-head">
         <div class="srctabs" id="srcTabs"><button data-src="transcript" class="on">Transcript</button><button data-src="lyrics">My lyrics <span class="mono dim" id="lyCount"></span></button></div>
         <input class="search" id="trSearch" placeholder="Search words&hellip;">
@@ -118,9 +119,9 @@
       </div>
       <div class="phone"><canvas id="preview" width="1080" height="1920"></canvas><div class="safe" id="safe"></div><div class="editlayer" id="editLayer"></div><div class="empty-stage" id="emptyStage">Make a short to see it here</div></div>
       <div class="cliptimes" id="clipTimes">
-        <label>Start <input class="mono" id="cStart"></label>
+        <label>Start <input class="mono" id="cStart" title="Drag left or right (or scroll) to move the start. Click to type. Hold Shift for small steps."></label>
         <button class="icon" id="playClip" title="Play this short">&#9654;</button>
-        <label>End <input class="mono" id="cEnd"></label>
+        <label>End <input class="mono" id="cEnd" title="Drag left or right (or scroll) to move the end. Click to type. Hold Shift for small steps."></label>
         <span class="mono dim" id="cDur"></span>
       </div>
       <div class="renderbox" id="renderBox">

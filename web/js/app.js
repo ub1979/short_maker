@@ -658,6 +658,9 @@ function loop() {
   const playing = !video.paused;
   $('playhead').style.left = `${(video.currentTime / (S.project.source.duration || 1)) * 100}%`;
   $('tc').textContent = fmt(video.currentTime);
+  const inClip = c && video.currentTime >= c.start - 0.05 && video.currentTime <= c.end + 0.05;
+  const mode = S.clipPlay || (inClip && !playing) ? `#${c.num ?? ''} only · ${fmt(c.start)}–${fmt(c.end)}` : (c ? 'whole video' : '');
+  if ($('tcMode').textContent !== mode) $('tcMode').textContent = mode;
   $('playBtn').innerHTML = playing ? '❚❚' : '▶';
   $('playClip').innerHTML = playing && S.clipPlay ? '❚❚' : '▶';
   if (!c || (!playing && !S.dirty)) return;
@@ -698,6 +701,22 @@ function renderSafe() {
 }
 
 // ---------------- timeline interaction ----------------
+// Show a short's new times while the mouse is still dragging (saved on release).
+function showClipTimes(c) {
+  renderTimeline();
+  $('cStart').value = fmt(c.start); $('cEnd').value = fmt(c.end); $('cDur').textContent = `${(c.end - c.start).toFixed(1)}s`;
+  S.dirty = true;
+}
+
+// Set one edge of a short, keeping it at least 1 s long and inside the video.
+function setClipTime(c, key, t) {
+  const dur = S.project.source.duration;
+  t = Math.round(t * 100) / 100;
+  if (key === 'start') c.start = Math.max(0, Math.min(t, c.end - 1));
+  else c.end = Math.min(dur, Math.max(t, c.start + 1));
+  return key === 'start' ? c.start : c.end;
+}
+
 function wireTimeline() {
   const tl = $('timeline');
   let drag = null;
@@ -706,33 +725,107 @@ function wireTimeline() {
     return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * S.project.source.duration;
   };
   tl.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
     const h = e.target.closest('.h');
     const bar = e.target.closest('.tl-clip');
+    tl.setPointerCapture(e.pointerId);
     if (h) {
+      video.pause(); S.clipPlay = false;
       drag = { edge: h.dataset.h, clip: selClip() };
-      tl.setPointerCapture(e.pointerId);
       e.preventDefault();
       return;
     }
-    if (bar && bar.dataset.id !== S.selected) { selectClip(bar.dataset.id, false); }
+    if (bar) {
+      // press on a short: drag it to move the whole short, or just click to put the playhead there
+      if (bar.dataset.id !== S.selected) selectClip(bar.dataset.id, false);
+      const c = selClip();
+      drag = { move: true, clip: c, x0: e.clientX, t0: timeAt(e), s0: c.start, e0: c.end, moved: false };
+      e.preventDefault();
+      return;
+    }
     seek(timeAt(e));
     drag = { scrub: true };
-    tl.setPointerCapture(e.pointerId);
   });
   tl.addEventListener('pointermove', (e) => {
     if (!drag) return;
     const t = timeAt(e);
     if (drag.scrub) { seek(t); return; }
     const c = drag.clip;
-    if (drag.edge === 'start') c.start = Math.min(t, c.end - 1);
-    else c.end = Math.max(t, c.start + 1);
-    seek(drag.edge === 'start' ? c.start : c.end);
-    renderTimeline();
-    $('cStart').value = fmt(c.start); $('cEnd').value = fmt(c.end); $('cDur').textContent = `${(c.end - c.start).toFixed(1)}s`;
+    if (drag.move) {
+      if (!drag.moved && Math.abs(e.clientX - drag.x0) < 4) return;
+      if (!drag.moved) { drag.moved = true; video.pause(); S.clipPlay = false; tl.classList.add('moving'); }
+      const len = drag.e0 - drag.s0;
+      const s0 = Math.max(0, Math.min(drag.s0 + t - drag.t0, S.project.source.duration - len));
+      c.start = Math.round(s0 * 100) / 100;
+      c.end = Math.round((c.start + len) * 100) / 100;
+      seek(c.start);
+    } else {
+      seek(setClipTime(c, drag.edge, t));
+    }
+    showClipTimes(c);
   });
-  tl.addEventListener('pointerup', () => {
-    if (drag?.clip) patchClip(drag.clip.id, { start: drag.clip.start, end: drag.clip.end });
+  const up = (e) => {
+    if (!drag) return;
+    const d = drag;
     drag = null;
+    tl.classList.remove('moving');
+    if (d.move && !d.moved) { seek(timeAt(e)); return; }
+    if (d.clip && (d.edge || d.moved)) {
+      patchClip(d.clip.id, { start: d.clip.start, end: d.clip.end }).catch((err) => { toast(err.message, true); renderInspector(); });
+    }
+  };
+  tl.addEventListener('pointerup', up);
+  tl.addEventListener('pointercancel', up);
+}
+
+// Start / End boxes: drag left-right (or scroll) to change the time, click to type.
+function wireTimeBox(id, key) {
+  const el = $(id);
+  let d = null;
+  const save = debounce(() => {
+    const c = selClip();
+    if (c) patchClip(c.id, { start: c.start, end: c.end }).catch((err) => { toast(err.message, true); renderInspector(); });
+  }, 350);
+  const nudge = (c, dt) => { seek(setClipTime(c, key, c[key] + dt)); showClipTimes(c); save(); };
+  el.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || document.activeElement === el) return; // already typing: normal text cursor
+    const c = selClip();
+    if (!c) return;
+    e.preventDefault();
+    el.setPointerCapture(e.pointerId);
+    d = { x0: e.clientX, v0: c[key], moved: false, c };
+  });
+  el.addEventListener('pointermove', (e) => {
+    if (!d) return;
+    const dx = e.clientX - d.x0;
+    if (!d.moved && Math.abs(dx) < 3) return;
+    if (!d.moved) { d.moved = true; video.pause(); S.clipPlay = false; el.classList.add('scrub'); }
+    const step = e.shiftKey ? 0.01 : 0.05; // seconds per pixel (hold Shift for fine)
+    seek(setClipTime(d.c, key, d.v0 + dx * step));
+    showClipTimes(d.c);
+  });
+  const up = () => {
+    if (!d) return;
+    const x = d;
+    d = null;
+    el.classList.remove('scrub');
+    if (x.moved) patchClip(x.c.id, { start: x.c.start, end: x.c.end }).catch((err) => { toast(err.message, true); renderInspector(); });
+    else { el.focus(); el.select(); }
+  };
+  el.addEventListener('pointerup', up);
+  el.addEventListener('pointercancel', up);
+  el.addEventListener('wheel', (e) => {
+    const c = selClip();
+    if (!c) return;
+    e.preventDefault();
+    video.pause(); S.clipPlay = false;
+    nudge(c, (e.deltaY > 0 || e.deltaX > 0 ? -1 : 1) * (e.shiftKey ? 1 : 0.1));
+  }, { passive: false });
+  el.addEventListener('keydown', (e) => {
+    const c = selClip();
+    if (!c || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+    e.preventDefault();
+    nudge(c, (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 1 : 0.1));
   });
 }
 
@@ -1010,7 +1103,18 @@ function wireStatic() {
   ['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
   drop.addEventListener('drop', (e) => handleFile(e.dataTransfer.files[0]));
 
-  $('playBtn').onclick = () => { S.clipPlay = false; video.paused ? video.play() : video.pause(); };
+  // Play / Space: with a short selected and the playhead inside it (or at its end), play
+  // only that short and stop at its end. Click the timeline outside it to play the whole video.
+  $('playBtn').onclick = () => {
+    if (!video.paused) { video.pause(); S.clipPlay = false; return; }
+    const c = selClip();
+    const t = video.currentTime;
+    if (c && t >= c.start - 0.05 && t <= c.end + 0.05) {
+      if (t >= c.end - 0.1) seek(c.start);
+      S.clipPlay = true;
+    } else S.clipPlay = false;
+    video.play();
+  };
   $('playClip').onclick = () => {
     const c = selClip();
     if (!c) return;
@@ -1073,6 +1177,7 @@ function wireStatic() {
     };
   };
   timeInput('cStart', 'start'); timeInput('cEnd', 'end');
+  wireTimeBox('cStart', 'start'); wireTimeBox('cEnd', 'end');
 
   document.querySelectorAll('#tabs button').forEach((b) => { b.onclick = () => switchTab(b.dataset.tab); });
   $('safeSeg').querySelectorAll('button').forEach((b) => {

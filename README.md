@@ -22,7 +22,8 @@ Needs: `ffmpeg` and `uv` (brew install ffmpeg). Transcription uses `mlx-whisper`
 2. **Transcribe** on your Mac with **Whisper** (pick the model in AI & settings). Whisper sometimes makes up text over silence or instrumental parts, so **Silero VAD** double-checks it: a line is removed only when Silero hears no voice there *and* Whisper itself said "no speech" or the audio is near silent. Silero alone misses singing over loud music, so it never removes text by itself. Removed lines are listed under the transcript (hover to see them). "AI: find best moments" transcribes first if needed. This gives you searchable text, word-timed captions and AI moment-picking.
 3. **Make shorts** in any of these ways:
    - Press `I` / `O` (or *Start here* / *End here*) at the playhead.
-   - Drag the clip edges on the timeline.
+   - Drag on the timeline: drag a short to move it (same length), drag its edges to change start and end. Under the preview you can also drag left/right on the **Start** / **End** boxes, scroll on them, or use ↑/↓ (hold Shift for fine or 1 s steps); click a box to type a time.
+   - **Play** (or Space) plays only the selected short and stops at its end, so you see exactly where it starts and ends (the time shows `#1 only · start–end`). To play the whole video, click the timeline outside the short first.
    - Press **+ short** on a transcript line.
    - Press **AI: find best moments**.
 4. **Pick a template.** There are 14 built-in templates (solid, gradient, blurred video and patterns). In the **Template** tab you can tweak one and *Save as new template*. You can also *Upload background* to build a template from your own image, or import/export templates as `.json`.
