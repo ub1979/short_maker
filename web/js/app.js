@@ -2,12 +2,12 @@ import { api, esc, toast, fmt, parseTime, debounce, uploadFile } from './util.js
 import { BUILTIN, normalize, deepMerge, clone } from './templates.js';
 import {
   W, H, newCanvas, resolveAssets, drawUnder, drawOver, drawBlurBase, drawVideoFrame,
-  captionChunks, captionAt, drawCaption, clipChunks, syncedLyrics, layoutBoxes, capSource,
+  captionChunks, captionAt, drawCaption, clipChunks, syncedLyrics, layoutBoxes, capSource, clipLyricRows,
 } from './render.js';
 import { buildRenderForm } from './export.js';
 import { renderDesignForm, setPath, getPath, SCHEMA } from './design.js';
 import { openSettings, activeConnectionLabel } from './settings.js';
-import { initLyrics, resetLyricsView, renderLyrics, highlightLyrics, lyricsKey, autoState, focusLyricAt, lyricsRestored, lyricsEdited } from './lyrics.js';
+import { initLyrics, resetLyricsView, renderLyrics, highlightLyrics, lyricsKey, autoState, focusLyricAt, lyricsRestored, ensureLyricIds, saveLyricsNow } from './lyrics.js';
 import { initStageEdit, refreshStageEdit } from './stage-edit.js';
 import { initRenderQueue, rqStart, rqPreparing, rqPosted, rqFailed, rqUpdate, rqReset, rqBusy } from './render-queue.js';
 
@@ -89,6 +89,7 @@ async function openProject(id) {
   resetLyricsView();
   rqReset();
   S.view = null;
+  if (ensureLyricIds()) saveLyricsNow(); // older lyrics get line ids (needed for per-short edits)
   resetHistory();
   autoState();
   $('chatLog').innerHTML = '';
@@ -377,82 +378,85 @@ function renderCaptionEditor() {
   });
 }
 
-// The short uses your lyrics: list its lines here so you can fix, delete or add them
-// without leaving the short. They are the same lines as in My lyrics.
+// The short uses your lyrics: list its lines here. Changes made here are for THIS short
+// only (clip.lyric_edits / clip.lyric_extra); My lyrics and the other shorts stay as they are.
+const newLineId = () => Math.random().toString(36).slice(2, 10);
 function renderLyricEditor(c, box) {
   if (box.contains(document.activeElement)) return;
+  if (ensureLyricIds()) saveLyricsNow();
   box.hidden = false;
   box.classList.add('lyr');
   $('capTitle').textContent = 'Edit lyrics in this short';
-  $('capHint').textContent = 'Change a line and press Enter or click away. ✕ (or clearing the text) deletes it. These are your My lyrics lines, so a change shows on every short that has that line. ⌘Z undoes.';
-  const all = S.project.lyrics.lines;
-  const timed = syncedLyrics(S.project.lyrics);
-  const inShort = timed.filter((l, i) => {
-    const next = timed[i + 1];
-    const end = Number.isFinite(l.end) && l.end > l.start ? l.end : next ? next.start : l.start + 4;
-    return end > c.start + 0.05 && l.start < c.end;
-  });
-  $('capCount').textContent = `(${inShort.length})`;
-  $('capList').innerHTML = inShort.map((l) => {
-    const i = all.indexOf(l);
-    return `<div class="caprow" data-li="${i}" data-rel="${Math.max(0, l.start - c.start)}">
-      <span class="ts" title="Jump here">${fmt(Math.max(0, l.start - c.start), 1)}</span>
-      <input dir="auto" value="${esc(l.text)}"><button class="capdel" title="Delete this line">&#10005;</button></div>`;
-  }).join('') + `<div class="capfoot">${inShort.length ? '' : '<span class="dim">No lyric lines in this short yet.</span>'}
-      <button class="small" id="capAddLine" title="Add a new lyric line starting at the playhead">+ Line at playhead</button>
-      <button class="link" id="capOpenLy">Open My lyrics</button></div>`;
-  const keep = (li) => all[li];
+  $('capHint').innerHTML = 'Changes here are for <b>this short only</b>. Edit a line and press Enter, ✕ hides it here, ↺ puts it back. To change the lyrics for every short, use My lyrics. ⌘Z undoes.';
+  const rows = clipLyricRows(S.project, c);
+  $('capCount').textContent = `(${rows.filter((r) => !r.hidden).length})`;
+  $('capList').innerHTML = rows.map((r, k) => {
+    const rel = Math.max(0, r.start - c.start);
+    const tag = r.extra ? '<span class="captag">this short</span>' : r.edited ? '<span class="captag" title="Changed for this short only">changed</span>' : '';
+    const back = r.hidden ? '<button class="capundo" title="Show this line again">&#8634;</button>'
+      : r.edited ? '<button class="capundo" title="Back to the My lyrics text">&#8634;</button>' : '';
+    return `<div class="caprow ${r.hidden ? 'hid' : ''} ${r.edited || r.extra ? 'own' : ''}" data-k="${k}" data-rel="${rel}">
+      <span class="ts" title="Jump here">${fmt(rel, 1)}</span>
+      <input dir="auto" value="${esc(r.text)}" ${r.hidden ? 'disabled title="Hidden in this short"' : ''}>${tag}
+      ${back}${r.hidden ? '' : `<button class="capdel" title="${r.extra ? 'Delete this line' : 'Hide in this short'}">&#10005;</button>`}</div>`;
+  }).join('') + `<div class="capfoot">${rows.length ? '' : '<span class="dim">No lyric lines in this short yet.</span>'}
+      <button class="small" id="capAddLine" title="Add a line to this short only, starting at the playhead">+ Line at playhead</button>
+      <button class="link" id="capOpenLy">Edit for all shorts in My lyrics</button></div>`;
+  const save = (body) => patchClip(c.id, body, `lyr-edit:${c.id}`).catch((e) => toast(e.message, true));
+  const setEdit = (id, fn) => {
+    const edits = clone(c.lyric_edits || {});
+    const e = fn({ ...(edits[id] || {}) });
+    if (e && Object.keys(e).length) edits[id] = e; else delete edits[id];
+    return save({ lyric_edits: edits });
+  };
   $('capList').querySelectorAll('.caprow').forEach((row) => {
-    const li = +row.dataset.li;
-    const line = keep(li);
+    const r = rows[+row.dataset.k];
+    const l = r.line;
     const inp = row.querySelector('input');
     const original = inp.value;
-    row.querySelector('.ts').onclick = () => seek(line.start + 0.01);
-    inp.onfocus = () => { S.clipPlay = false; video.pause(); seek(line.start + 0.01); };
+    row.querySelector('.ts').onclick = () => seek(r.start + 0.01);
+    inp.onfocus = () => { S.clipPlay = false; video.pause(); seek(r.start + 0.01); };
     inp.onkeydown = (e) => {
       if (e.key === 'Enter') { e.preventDefault(); inp.blur(); }
       if (e.key === 'Escape') { inp.value = original; inp.blur(); }
     };
+    const hide = () => {
+      if (r.extra) return save({ lyric_extra: (c.lyric_extra || []).filter((x) => x.id !== l.id) });
+      return setEdit(l.id, (e) => { delete e.text; e.hide = true; return e; });
+    };
     inp.onblur = () => {
       const text = inp.value.trim().replace(/\s+/g, ' ');
-      if (text === original) { if (!text) removeLyric(line); return; }
-      if (!text) { removeLyric(line); return; }
-      line.text = text;
-      lyricsEdited();
-      const again = $('capList').querySelector(`.caprow[data-li="${all.indexOf(line)}"]`);
-      if (again) { again.classList.add('saved'); setTimeout(() => again.classList.remove('saved'), 900); }
+      if (text === original) return;
+      if (!text) { hide(); return; }
+      if (r.extra) save({ lyric_extra: (c.lyric_extra || []).map((x) => (x.id === l.id ? { ...x, text } : x)) });
+      else setEdit(l.id, (e) => { if (text === l.text) delete e.text; else e.text = text; return e; });
     };
-    row.querySelector('.capdel').onmousedown = (e) => e.preventDefault(); // don't trigger the input's blur-save first
-    row.querySelector('.capdel').onclick = () => removeLyric(line);
+    const del = row.querySelector('.capdel');
+    if (del) { del.onmousedown = (e) => e.preventDefault(); del.onclick = hide; }
+    const undo = row.querySelector('.capundo');
+    if (undo) { undo.onmousedown = (e) => e.preventDefault(); undo.onclick = () => setEdit(l.id, () => null); }
   });
-  $('capAddLine').onclick = () => {
-    const t = Math.max(c.start, Math.min(video.currentTime, c.end - 0.5));
-    let at = all.length;
-    for (let k = 0; k < all.length; k++) if (Number.isFinite(all[k].start) && all[k].start > t) { at = k; break; }
-    const line = { text: '', start: +t.toFixed(2), end: null };
-    all.splice(at, 0, line);
-    // show the new (still empty) row and let the user type; an empty line is dropped on blur
-    renderLyricEditorWith(c, box, line);
-  };
+  $('capAddLine').onclick = () => addOwnLine(c, box);
   $('capOpenLy').onclick = () => focusLyricAt(video.currentTime);
 }
-function renderLyricEditorWith(c, box, line) {
-  // an empty line isn't "synced" text yet, so add a temporary row for it
-  const rel = Math.max(0, line.start - c.start);
+// a new line that only this short shows: type it in a temporary row
+function addOwnLine(c, box) {
+  const t = Math.max(c.start, Math.min(video.currentTime, c.end - 0.5));
+  const rel = t - c.start;
   const row = document.createElement('div');
-  row.className = 'caprow new';
-  row.innerHTML = `<span class="ts">${fmt(rel, 1)}</span><input dir="auto" placeholder="Type the line, then Enter"><button class="capdel" title="Cancel">&#10005;</button>`;
-  const rows = [...$('capList').querySelectorAll('.caprow')];
-  const after = rows.filter((r) => +r.dataset.rel <= rel).pop();
+  row.className = 'caprow new own';
+  row.innerHTML = `<span class="ts">${fmt(rel, 1)}</span><input dir="auto" placeholder="Type the line, then Enter"><span class="captag">this short</span><button class="capdel" title="Cancel">&#10005;</button>`;
+  const after = [...$('capList').querySelectorAll('.caprow')].filter((r) => +r.dataset.rel <= rel).pop();
   if (after) after.after(row); else $('capList').prepend(row);
   const inp = row.querySelector('input');
+  let finished = false;
   const done = () => {
+    if (finished) return;
+    finished = true;
     const text = inp.value.trim().replace(/\s+/g, ' ');
-    const all = S.project.lyrics.lines;
-    if (!text) { const k = all.indexOf(line); if (k >= 0) all.splice(k, 1); row.remove(); return; }
-    line.text = text;
-    lyricsEdited();
-    renderCaptionEditor();
+    if (!text) { row.remove(); return; }
+    const extra = [...(c.lyric_extra || []), { id: newLineId(), text, start: +t.toFixed(2), end: null }];
+    patchClip(c.id, { lyric_extra: extra }, `lyr-add:${c.id}:${Date.now()}`).catch((e) => toast(e.message, true));
   };
   inp.onkeydown = (e) => {
     if (e.key === 'Enter') { e.preventDefault(); inp.blur(); }
@@ -460,19 +464,9 @@ function renderLyricEditorWith(c, box, line) {
   };
   inp.onblur = done;
   row.querySelector('.capdel').onmousedown = (e) => e.preventDefault();
-  row.querySelector('.capdel').onclick = () => { inp.value = ''; inp.blur(); done(); };
+  row.querySelector('.capdel').onclick = () => { inp.value = ''; done(); };
   box.open = true;
   inp.focus();
-}
-function removeLyric(line) {
-  const all = S.project.lyrics.lines;
-  const k = all.indexOf(line);
-  if (k < 0) return;
-  all.splice(k, 1);
-  if (document.activeElement && $('capEdit').contains(document.activeElement)) document.activeElement.blur();
-  lyricsEdited();
-  renderCaptionEditor();
-  toast('Line deleted. ⌘Z brings it back.');
 }
 
 function highlightCaptionRow() {
@@ -925,7 +919,7 @@ function loop() {
   if (cache.over) pctx.drawImage(cache.over, 0, 0);
 
   if (c.captions !== false) {
-    const ck = JSON.stringify([c.start, c.end, tpl.captions.maxWords, capSource(S.project, c), S.project.transcript?.status, S.trVersion, S.lyVersion]);
+    const ck = JSON.stringify([c.start, c.end, tpl.captions.maxWords, capSource(S.project, c), S.project.transcript?.status, S.trVersion, S.lyVersion, c.lyric_edits, c.lyric_extra]);
     if (capCache.key !== ck) { capCache.key = ck; capCache.chunks = clipChunks(S.project, c, tpl); }
     const t = video.currentTime - c.start;
     let cap = captionAt(capCache.chunks, t, tpl);
@@ -1552,7 +1546,19 @@ function wireStatic() {
     editCaption: () => {
       const c = selClip();
       if (!c) return;
-      if (capSource(S.project, c) === 'lyrics') { focusLyricAt(video.currentTime); return; }
+      if (capSource(S.project, c) === 'lyrics') {
+        // edit it for this short, on the Short tab, at the line under the playhead
+        switchTab('short');
+        const box = $('capEdit');
+        box.open = true;
+        renderCaptionEditor();
+        const t = video.currentTime - c.start;
+        const rows = [...$('capList').querySelectorAll('.caprow:not(.hid)')];
+        const row = rows.filter((r) => +r.dataset.rel <= t + 0.01).pop() || rows[0];
+        row?.scrollIntoView({ block: 'center' });
+        row?.querySelector('input')?.focus();
+        return;
+      }
       if (S.project.transcript?.status !== 'done') { toast('No transcript yet. Press Transcribe, or switch this short to your lyrics.'); return; }
       switchTab('short');
       const box = $('capEdit');

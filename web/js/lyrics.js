@@ -109,7 +109,16 @@ function updateCount() {
   $('lyCount').textContent = all.length ? `${synced}/${all.length}` : '';
 }
 
+// Every line gets a short id, so a short can keep its own edit of that line.
+export function ensureLyricIds() {
+  let added = false;
+  for (const l of lines()) if (!l.id) { l.id = Math.random().toString(36).slice(2, 10); added = true; }
+  return added;
+}
+export function saveLyricsNow() { save(); }
+
 const save = debounce(async () => {
+  ensureLyricIds();
   try {
     const r = await api(`/api/projects/${ctx.S.project.id}/lyrics`, { method: 'PUT', body: { lines: lines(), plain: !!ctx.S.project.lyrics?.plain } });
     ctx.S.project.lyrics.updated = r.updated;

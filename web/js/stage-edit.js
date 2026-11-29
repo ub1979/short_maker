@@ -52,7 +52,7 @@ function boxes() {
   if (!c) return {};
   const tpl = ctx.effective(c);
   const S = ctx.S;
-  const key = JSON.stringify([c.id, tpl, S.brand, c.title, c.start, c.end, c.caption_source, c.captions, S.trVersion, S.lyVersion, S.project.transcript?.status]);
+  const key = JSON.stringify([c.id, tpl, S.brand, c.title, c.start, c.end, c.caption_source, c.captions, c.lyric_edits, c.lyric_extra, S.trVersion, S.lyVersion, S.project.transcript?.status]);
   if (cache.key !== key) {
     const title = c.title || S.project.name;
     const chunks = c.captions === false ? [] : clipChunks(S.project, c, tpl);

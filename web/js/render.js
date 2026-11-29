@@ -343,15 +343,28 @@ export function plainText(text) {
     .replace(/\s+/g, ' ').trim();
 }
 
+// The lyric lines a short shows, with its own changes: lines it edited or hid, and lines
+// only it has (clip.lyric_extra). Ends are worked out with the hidden lines still in place,
+// so hiding a line leaves a gap instead of stretching the line before it.
+export function clipLyricRows(project, clip) {
+  const edits = clip.lyric_edits || {};
+  const extra = (clip.lyric_extra || []).filter((l) => l.text && Number.isFinite(l.start)).map((l) => ({ ...l, extra: true }));
+  const lines = syncedLyrics(project.lyrics).concat(extra).sort((a, b) => a.start - b.start);
+  return lines.map((l, i) => {
+    const e = (l.id && edits[l.id]) || {};
+    return { line: l, start: l.start, end: lyricEnd(lines, i), text: e.text ?? l.text, edited: !!e.text, hidden: !!e.hide, extra: !!l.extra };
+  }).filter((r) => r.end > clip.start + 0.05 && r.start < clip.end);
+}
+
 export function lyricChunks(lyrics, clip) {
-  const lines = syncedLyrics(lyrics);
   const plain = !!lyrics?.plain;
   const dur = clip.end - clip.start;
   const out = [];
-  lines.forEach((l, i) => {
-    const end = lyricEnd(lines, i);
-    if (end <= clip.start || l.start >= clip.end) return;
-    const ws = (plain ? plainText(l.text) : l.text).split(/\s+/).filter(Boolean);
+  clipLyricRows({ lyrics }, clip).forEach((r) => {
+    if (r.hidden) return;
+    const l = { start: r.start };
+    const end = r.end;
+    const ws = (plain ? plainText(r.text) : r.text).split(/\s+/).filter(Boolean);
     if (!ws.length) return;
     const total = ws.reduce((n, w) => n + w.length + 1, 0) || 1;
     let t = l.start;

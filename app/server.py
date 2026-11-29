@@ -396,6 +396,8 @@ def _clean_lyrics(lines: list, plain: bool, dur: float) -> dict:
         if not text:
             continue
         item = {"text": text, "start": num(line.get("start")), "end": num(line.get("end"))}
+        if isinstance(line.get("id"), str) and _LINE_ID.match(line["id"]):
+            item["id"] = line["id"]  # lets a short keep its own edit of this line
         if item["start"] is not None:
             for flag in ("est", "heard"):  # est = guessed by auto-sync (greyed); heard = timed from audio
                 if line.get(flag) is True:
@@ -429,7 +431,7 @@ async def restore_state(pid: str, request: Request):
             for k in CLIP_FIELDS:
                 if k in snap:
                     clip[k] = snap[k]
-                elif k == "caption_source":
+                elif k in OPTIONAL_CLIP_FIELDS:
                     clip.pop(k, None)
             if isinstance(snap.get("num"), int):
                 clip["num"] = snap["num"]
@@ -582,7 +584,11 @@ def _autosync_whisper(pid: str, project: dict) -> None:
 
 # ---------------- clips ----------------
 
-CLIP_FIELDS = {"start", "end", "title", "template_id", "captions", "caption_source", "copy", "overrides"}
+CLIP_FIELDS = {"start", "end", "title", "template_id", "captions", "caption_source", "copy", "overrides",
+               "lyric_edits", "lyric_extra"}
+# fields a short may simply not have (undo removes them again)
+OPTIONAL_CLIP_FIELDS = {"caption_source", "lyric_edits", "lyric_extra"}
+_LINE_ID = re.compile(r"^[A-Za-z0-9_-]{1,24}$")
 
 
 def _clean_clip(clip: dict, duration: float) -> dict:
@@ -596,6 +602,35 @@ def _clean_clip(clip: dict, duration: float) -> dict:
     clip["title"] = str(clip.get("title", ""))[:200]
     if clip.get("caption_source") not in (None, "transcript", "lyrics"):
         clip["caption_source"] = "transcript"
+    # This short's own lyric changes: {line id: {"text": ...} or {"hide": true}}, plus lines
+    # only this short has. My lyrics itself is not touched.
+    if "lyric_edits" in clip:
+        edits = clip["lyric_edits"] if isinstance(clip["lyric_edits"], dict) else {}
+        clean = {}
+        for k, v in list(edits.items())[:3000]:
+            if not (isinstance(k, str) and _LINE_ID.match(k) and isinstance(v, dict)):
+                continue
+            e = {}
+            if v.get("hide") is True:
+                e["hide"] = True
+            if isinstance(v.get("text"), str) and v["text"].strip():
+                e["text"] = v["text"].replace("\n", " ").strip()[:300]
+            if e:
+                clean[k] = e
+        clip["lyric_edits"] = clean
+    if "lyric_extra" in clip:
+        extra = clip["lyric_extra"] if isinstance(clip["lyric_extra"], list) else []
+        clean = []
+        for l in extra[:500]:
+            if not isinstance(l, dict) or not isinstance(l.get("text"), str) or not l["text"].strip():
+                continue
+            try:
+                s = round(min(max(float(l.get("start")), 0.0), duration), 3)
+            except (TypeError, ValueError):
+                continue
+            lid = l.get("id") if isinstance(l.get("id"), str) and _LINE_ID.match(l["id"]) else store.new_id()
+            clean.append({"id": lid, "text": l["text"].replace("\n", " ").strip()[:300], "start": s, "end": None})
+        clip["lyric_extra"] = sorted(clean, key=lambda x: x["start"])
     return clip
 
 
