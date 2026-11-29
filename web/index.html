@@ -74,7 +74,17 @@
         <button class="small" id="setIn" title="Set start of selected short here (I)">[ Start here</button>
         <button class="small" id="setOut" title="Set end of selected short here (O)">End here ]</button>
       </div>
+      <div class="tl-ruler" id="tlRuler"></div>
       <div class="timeline" id="timeline" title="Drag a short to move it, drag its edges to change start and end, click to move the playhead"><div class="tl-clips" id="tlClips"></div><div class="playhead" id="playhead"></div></div>
+      <div class="tl-mini" id="tlMini" hidden title="Drag to move along the video"><i></i></div>
+      <div class="tl-zoom">
+        <button class="small" id="tlZoomOut" title="Zoom out (−)">&minus;</button>
+        <span class="mono dim" id="tlZoomLbl">Whole video</span>
+        <button class="small" id="tlZoomIn" title="Zoom in (+). Or ⌘/Ctrl + scroll, or pinch, on the timeline">+</button>
+        <button class="small" id="tlZoomShort" title="Zoom to the selected short (Z)">Zoom to short</button>
+        <button class="small" id="tlZoomAll" title="Show the whole video (0)">Whole video</button>
+        <span class="tl-hint dim">pinch or ⌘ scroll to zoom &middot; <kbd>,</kbd> <kbd>.</kbd> one frame</span>
+      </div>
       <div class="panel-head transcript-head">
         <div class="srctabs" id="srcTabs"><button data-src="transcript" class="on">Transcript</button><button data-src="lyrics">My lyrics <span class="mono dim" id="lyCount"></span></button></div>
         <input class="search" id="trSearch" placeholder="Search words&hellip;">

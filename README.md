@@ -23,6 +23,7 @@ Needs: `ffmpeg` and `uv` (brew install ffmpeg). Transcription uses `mlx-whisper`
 3. **Make shorts** in any of these ways:
    - Press `I` / `O` (or *Start here* / *End here*) at the playhead.
    - Drag on the timeline: drag a short to move it (same length), drag its edges to change start and end. Under the preview you can also drag left/right on the **Start** / **End** boxes, scroll on them, or use ↑/↓ (hold Shift for fine or 1 s steps); click a box to type a time.
+   - **Zoom the timeline** for small changes: **+ / −** under it (or the `+` `-` keys), **Zoom to short** (`Z`), **Whole video** (`0`), or pinch / ⌘-scroll on the timeline. You can zoom in until half a second fills the timeline. A ruler shows the times, scrolling sideways (or dragging the small bar under the timeline) moves along, and the view follows the playhead while playing. `,` and `.` step one frame back or forward. Start and End show hundredths of a second, and dragging those boxes gets finer as you zoom in (Alt + scroll or Alt + ↑/↓ moves them one frame).
    - **Play** (or Space) plays only the selected short and stops at its end, so you see exactly where it starts and ends (the time shows `#1 only · start–end`). To play the whole video, click the timeline outside the short first.
    - Press **+ short** on a transcript line.
    - Press **AI: find best moments**.

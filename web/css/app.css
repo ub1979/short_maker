@@ -138,9 +138,22 @@ button { cursor: pointer; }
 .transport { display: flex; align-items: center; gap: 8px; padding: 10px 16px 6px; }
 .transport .tc { font-size: 14px; color: var(--amber); }
 .spacer { flex: 1; }
-.timeline { position: relative; height: 38px; margin: 4px 16px 6px; background: var(--panel2); border-radius: 6px; cursor: pointer;
+.timeline { position: relative; height: 38px; margin: 2px 16px 6px; background: var(--panel2); border-radius: 6px; cursor: pointer;
   background-image: repeating-linear-gradient(90deg, transparent 0 39px, rgba(255,255,255,.05) 39px 40px); }
-.tl-clips { position: absolute; inset: 0; }
+.tl-clips { position: absolute; inset: 0; clip-path: inset(-8px 0); }
+.tl-ruler { position: relative; height: 14px; margin: 6px 16px 0; overflow: hidden; }
+.tl-ruler span { position: absolute; bottom: 0; transform: translateX(-50%); font-family: var(--mono); font-size: 9.5px; color: var(--dim); white-space: nowrap; padding-bottom: 2px; }
+.tl-ruler span.first { transform: none; } .tl-ruler span.first::after { left: 0; }
+.tl-ruler span.last { transform: translateX(-100%); } .tl-ruler span.last::after { left: auto; right: 0; }
+.tl-ruler span::after { content: ''; position: absolute; left: 50%; bottom: -3px; width: 1px; height: 4px; background: var(--dim); opacity: .6; }
+.tl-mini { position: relative; height: 5px; margin: 0 16px 4px; background: var(--panel2); border-radius: 3px; cursor: pointer; }
+.tl-mini i { position: absolute; top: 0; bottom: 0; background: var(--amber); opacity: .7; border-radius: 3px; min-width: 3px; }
+.tl-zoom { display: flex; align-items: center; gap: 6px; margin: 0 16px 8px; flex-wrap: wrap; }
+.tl-zoom .small { padding: 2px 9px; font-size: 11.5px; white-space: nowrap; }
+.tl-zoom .small:disabled { opacity: .35; cursor: default; }
+#tlZoomLbl { font-size: 11px; min-width: 92px; text-align: center; }
+.tl-hint { font-size: 10.5px; margin-left: auto; white-space: nowrap; }
+.tl-hint kbd { font-size: 10px; }
 .tl-clip { position: absolute; top: 5px; bottom: 5px; background: rgba(255,176,32,.25); border: 1px solid rgba(255,176,32,.6); border-radius: 4px; }
 .tl-clip.on { background: rgba(255,176,32,.45); border-color: var(--amber); z-index: 2; cursor: grab; }
 .timeline.moving, .timeline.moving * { cursor: grabbing !important; }

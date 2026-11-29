@@ -88,6 +88,7 @@ async function openProject(id) {
   S.suggestAfter = null; // a pending "find moments" belongs to the video it was clicked on
   resetLyricsView();
   rqReset();
+  S.view = null;
   autoState();
   $('chatLog').innerHTML = '';
   location.hash = `p/${id}`;
@@ -165,10 +166,69 @@ function selectClip(id, seekTo) {
   S.dirty = true;
 }
 
+// ---------------- timeline zoom ----------------
+// S.view = {s, e}: the part of the video the timeline shows (null = all of it).
+const MIN_SPAN = 0.5; // zoomed all the way in: half a second across the timeline
+function viewRange() {
+  const d = S.project?.source.duration || 1;
+  return S.view ? [S.view.s, S.view.e] : [0, d];
+}
+const tlPct = (t) => { const [a, b] = viewRange(); return ((t - a) / (b - a)) * 100; };
+function setView(s, e) {
+  const d = S.project.source.duration || 1;
+  const span = Math.max(MIN_SPAN, Math.min(d, e - s));
+  if (span >= d - 1e-6) S.view = null;
+  else { s = Math.max(0, Math.min(s, d - span)); S.view = { s, e: s + span }; }
+  renderTimeline();
+  S.dirty = true;
+}
+function zoomAt(t, factor) {
+  const [a, b] = viewRange();
+  const span = Math.max(MIN_SPAN, (b - a) * factor);
+  const r = Math.max(0, Math.min(1, (t - a) / (b - a)));
+  setView(t - r * span, t - r * span + span);
+}
+function zoomFocus() {
+  const [a, b] = viewRange();
+  const t = video.currentTime;
+  return t >= a && t <= b ? t : (a + b) / 2;
+}
+function zoomToClip(c) {
+  if (!c) return;
+  const pad = Math.max(0.3, (c.end - c.start) * 0.08);
+  setView(c.start - pad, c.end + pad);
+}
+// seconds per screen pixel on the timeline (for fine dragging elsewhere)
+function tlSecPerPx() {
+  const [a, b] = viewRange();
+  return (b - a) / ($('timeline').clientWidth || 400);
+}
+const RULER_STEPS = [0.04, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600];
+function renderRuler() {
+  const [a, b] = viewRange();
+  const w = $('timeline').clientWidth || 400;
+  const step = RULER_STEPS.find((x) => (b - a) / x <= w / 64) || 600;
+  const dec = step < 0.1 ? 2 : step < 1 ? 1 : 0;
+  let html = '';
+  for (let t = Math.ceil(a / step - 1e-9) * step; t <= b + 1e-9; t += step) {
+    const x = tlPct(t);
+    html += `<span class="${x < 4 ? 'first' : x > 96 ? 'last' : ''}" style="left:${x}%">${fmt(t, dec)}</span>`;
+  }
+  $('tlRuler').innerHTML = html;
+  const d = S.project.source.duration || 1;
+  const z = d / (b - a);
+  $('tlZoomLbl').textContent = z < 1.05 ? 'Whole video' : `${z < 10 ? z.toFixed(1) : Math.round(z)}× · ${(b - a) < 10 ? (b - a).toFixed(1) : Math.round(b - a)}s shown`;
+  $('tlZoomOut').disabled = !S.view;
+  $('tlZoomIn').disabled = (b - a) <= MIN_SPAN + 1e-6;
+  // the little bar shows which part of the video you are looking at
+  $('tlMini').hidden = !S.view;
+  if (S.view) { const m = $('tlMini').firstElementChild; m.style.left = `${(a / d) * 100}%`; m.style.width = `${((b - a) / d) * 100}%`; }
+}
+
 function renderTimeline() {
-  const dur = S.project.source.duration || 1;
+  renderRuler();
   $('tlClips').innerHTML = S.project.clips.map((c, i) => `
-    <div class="tl-clip ${c.id === S.selected ? 'on' : ''}" data-id="${c.id}" style="left:${(c.start / dur) * 100}%;width:${((c.end - c.start) / dur) * 100}%">
+    <div class="tl-clip ${c.id === S.selected ? 'on' : ''}" data-id="${c.id}" style="left:${tlPct(c.start)}%;width:${tlPct(c.end) - tlPct(c.start)}%">
       <span class="lbl">${c.num ?? i + 1}</span>
       ${c.id === S.selected ? '<div class="h l" data-h="start"></div><div class="h r" data-h="end"></div>' : ''}
     </div>`).join('');
@@ -239,9 +299,9 @@ function renderInspector() {
   if (!typing('cTitle')) $('cTitle').value = c.title || '';
   $('cCaptions').checked = c.captions !== false;
   updateCapNote();
-  if (!typing('cStart')) $('cStart').value = fmt(c.start);
-  if (!typing('cEnd')) $('cEnd').value = fmt(c.end);
-  $('cDur').textContent = `${(c.end - c.start).toFixed(1)}s`;
+  if (!typing('cStart')) $('cStart').value = fmt(c.start, 2);
+  if (!typing('cEnd')) $('cEnd').value = fmt(c.end, 2);
+  $('cDur').textContent = `${(c.end - c.start).toFixed(2)}s`;
   renderRender();
   renderCaptionEditor();
   renderTemplates();
@@ -656,8 +716,15 @@ function loop() {
   const c = selClip();
   if (S.clipPlay && c && video.currentTime >= c.end) { video.pause(); S.clipPlay = false; seek(c.start); }
   const playing = !video.paused;
-  $('playhead').style.left = `${(video.currentTime / (S.project.source.duration || 1)) * 100}%`;
-  $('tc').textContent = fmt(video.currentTime);
+  // zoomed in and playing past the edge: page the timeline along with the playhead
+  if (playing && S.view && !S.tlDragging && (video.currentTime > S.view.e || video.currentTime < S.view.s)) {
+    const span = S.view.e - S.view.s;
+    setView(video.currentTime - span * 0.05, video.currentTime + span * 0.95);
+  }
+  const ph = tlPct(video.currentTime);
+  $('playhead').style.left = `${ph}%`;
+  $('playhead').hidden = ph < -0.5 || ph > 100.5;
+  $('tc').textContent = fmt(video.currentTime, S.view ? 2 : 1);
   const inClip = c && video.currentTime >= c.start - 0.05 && video.currentTime <= c.end + 0.05;
   const mode = S.clipPlay || (inClip && !playing) ? `#${c.num ?? ''} only · ${fmt(c.start)}–${fmt(c.end)}` : (c ? 'whole video' : '');
   if ($('tcMode').textContent !== mode) $('tcMode').textContent = mode;
@@ -704,7 +771,7 @@ function renderSafe() {
 // Show a short's new times while the mouse is still dragging (saved on release).
 function showClipTimes(c) {
   renderTimeline();
-  $('cStart').value = fmt(c.start); $('cEnd').value = fmt(c.end); $('cDur').textContent = `${(c.end - c.start).toFixed(1)}s`;
+  $('cStart').value = fmt(c.start, 2); $('cEnd').value = fmt(c.end, 2); $('cDur').textContent = `${(c.end - c.start).toFixed(2)}s`;
   S.dirty = true;
 }
 
@@ -722,13 +789,50 @@ function wireTimeline() {
   let drag = null;
   const timeAt = (e) => {
     const r = tl.getBoundingClientRect();
-    return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * S.project.source.duration;
+    const [a, b] = viewRange();
+    return a + Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * (b - a);
   };
+  // ⌘/Ctrl/Alt + scroll, or pinch on the trackpad: zoom around the mouse.
+  // Scroll sideways (or Shift + scroll) to move along when zoomed in.
+  tl.addEventListener('wheel', (e) => {
+    if (!S.project) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) {
+      e.preventDefault();
+      zoomAt(timeAt(e), Math.exp(Math.max(-60, Math.min(60, e.deltaY)) * 0.012));
+      return;
+    }
+    const dx = e.shiftKey ? e.deltaY || e.deltaX : e.deltaX;
+    if (S.view && dx && Math.abs(dx) >= Math.abs(e.shiftKey ? 0 : e.deltaY)) {
+      e.preventDefault();
+      const span = S.view.e - S.view.s;
+      const move = dx * (span / (tl.clientWidth || 400));
+      setView(S.view.s + move, S.view.e + move);
+    }
+  }, { passive: false });
+  $('tlZoomIn').onclick = () => zoomAt(zoomFocus(), 0.5);
+  $('tlZoomOut').onclick = () => zoomAt(zoomFocus(), 2);
+  $('tlZoomShort').onclick = () => { const c = selClip(); if (c) zoomToClip(c); else toast('Select a short first'); };
+  $('tlZoomAll').onclick = () => setView(0, Infinity);
+  // drag the little overview bar to move along the video
+  $('tlMini').addEventListener('pointerdown', (e) => {
+    const bar = $('tlMini');
+    bar.setPointerCapture(e.pointerId);
+    const go = (ev) => {
+      const r = bar.getBoundingClientRect();
+      const span = S.view.e - S.view.s;
+      const mid = ((ev.clientX - r.left) / r.width) * S.project.source.duration;
+      setView(mid - span / 2, mid + span / 2);
+    };
+    go(e);
+    bar.onpointermove = go;
+    bar.onpointerup = bar.onpointercancel = () => { bar.onpointermove = null; };
+  });
   tl.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
     const h = e.target.closest('.h');
     const bar = e.target.closest('.tl-clip');
     tl.setPointerCapture(e.pointerId);
+    S.tlDragging = true;
     if (h) {
       video.pause(); S.clipPlay = false;
       drag = { edge: h.dataset.h, clip: selClip() };
@@ -765,6 +869,7 @@ function wireTimeline() {
     showClipTimes(c);
   });
   const up = (e) => {
+    S.tlDragging = false;
     if (!drag) return;
     const d = drag;
     drag = null;
@@ -776,7 +881,10 @@ function wireTimeline() {
   };
   tl.addEventListener('pointerup', up);
   tl.addEventListener('pointercancel', up);
+  window.addEventListener('resize', debounce(() => { if (S.project) renderTimeline(); }, 100));
 }
+
+const frameSec = () => 1 / (S.project?.source.fps || 30);
 
 // Start / End boxes: drag left-right (or scroll) to change the time, click to type.
 function wireTimeBox(id, key) {
@@ -800,7 +908,8 @@ function wireTimeBox(id, key) {
     const dx = e.clientX - d.x0;
     if (!d.moved && Math.abs(dx) < 3) return;
     if (!d.moved) { d.moved = true; video.pause(); S.clipPlay = false; el.classList.add('scrub'); }
-    const step = e.shiftKey ? 0.01 : 0.05; // seconds per pixel (hold Shift for fine)
+    // seconds per pixel: same as the timeline when zoomed in (hold Shift for 5× finer)
+    const step = Math.min(0.05, tlSecPerPx()) / (e.shiftKey ? 5 : 1);
     seek(setClipTime(d.c, key, d.v0 + dx * step));
     showClipTimes(d.c);
   });
@@ -819,13 +928,13 @@ function wireTimeBox(id, key) {
     if (!c) return;
     e.preventDefault();
     video.pause(); S.clipPlay = false;
-    nudge(c, (e.deltaY > 0 || e.deltaX > 0 ? -1 : 1) * (e.shiftKey ? 1 : 0.1));
+    nudge(c, (e.deltaY > 0 || e.deltaX > 0 ? -1 : 1) * (e.shiftKey ? 1 : e.altKey ? frameSec() : 0.1));
   }, { passive: false });
   el.addEventListener('keydown', (e) => {
     const c = selClip();
     if (!c || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
     e.preventDefault();
-    nudge(c, (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 1 : 0.1));
+    nudge(c, (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 1 : e.altKey ? frameSec() : 0.1));
   });
 }
 
@@ -1296,6 +1405,11 @@ function wireStatic() {
     if (!S.project || e.target.closest?.('input, textarea, select, dialog') || e.metaKey || e.ctrlKey) return;
     const k = e.key.toLowerCase();
     if (k === ' ') { e.preventDefault(); $('playBtn').click(); }
+    else if (k === '=' || k === '+') zoomAt(zoomFocus(), 0.5);
+    else if (k === '-' || k === '_') zoomAt(zoomFocus(), 2);
+    else if (k === '0') setView(0, Infinity);
+    else if (k === 'z') zoomToClip(selClip());
+    else if (k === ',' || k === '.') { video.pause(); S.clipPlay = false; seek(video.currentTime + (k === '.' ? 1 : -1) * frameSec()); }
     else if (k === 'i') setEdge('start');
     else if (k === 'o') setEdge('end');
     else if (k === 'arrowleft') seek(video.currentTime - (e.shiftKey ? 5 : 1));
