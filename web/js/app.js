@@ -38,7 +38,9 @@ function effective(clip) {
 
 // ---------------- routing ----------------
 async function boot() {
-  [S.brand, S.custom] = await Promise.all([api('/api/brand'), api('/api/templates')]);
+  let brands;
+  [brands, S.custom] = await Promise.all([api('/api/brands'), api('/api/templates')]);
+  setBrands(brands);
   wireStatic();
   const m = location.hash.match(/^#p\/([a-z0-9]+)/);
   if (m) openProject(m[1]).catch(() => showHome());
@@ -55,6 +57,7 @@ window.addEventListener('hashchange', () => {
 
 async function showHome() {
   S.project = null; S.selected = null; S.suggestAfter = null;
+  if (S.brands) { S.brand = currentBrand(); showBrandName(); }
   video.pause(); video.removeAttribute('src'); video.load();
   $('editor').hidden = true; $('home').hidden = false;
   $('crumb').innerHTML = '';
@@ -89,6 +92,7 @@ async function openProject(id) {
   resetLyricsView();
   rqReset();
   S.view = null;
+  pickProjectBrand();
   if (ensureLyricIds()) saveLyricsNow(); // older lyrics get line ids (needed for per-short edits)
   resetHistory();
   autoState();
@@ -1293,8 +1297,9 @@ async function applyActions(actions) {
         for (const k of ['channel', 'handle', 'cta']) if (typeof a[k] === 'string') { body[k] = a[k].slice(0, 80); changed.push(k); }
         if (Array.isArray(a.links)) { body.links = a.links.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim().slice(0, 120)).slice(0, 3); changed.push('links'); }
         if (!changed.length) continue;
-        S.brand = await api('/api/brand', { method: 'PUT', body });
-        S.dirty = true; renderTemplates(); refreshStageEdit();
+        S.brand = await api(`/api/brands/${S.brand.id}`, { method: 'PUT', body });
+        S.brands = S.brands.map((b) => (b.id === S.brand.id ? S.brand : b));
+        S.dirty = true; renderTemplates(); refreshStageEdit(); showBrandName();
         done.push(`updated channel details: ${changed.join(', ')}`);
       } else if (a.type === 'render_clip') {
         const c = clipById(a.clip_id);
@@ -1341,34 +1346,125 @@ async function poll() {
   renderClips(); renderRender();
 }
 
-// ---------------- brand dialog ----------------
-function openBrand() {
+// ---------------- channels (brands) ----------------
+// You can keep several channels. Each video remembers which one it uses (project.brand_id),
+// and every short of that video shows it. A new video starts with the channel used last.
+function setBrands(data) {
+  S.brands = data.brands;
+  S.defaultBrand = data.default;
+  S.brand = currentBrand();
+  showBrandName();
+}
+function currentBrand() {
+  const id = S.project?.brand_id || S.defaultBrand;
+  return S.brands.find((b) => b.id === id) || S.brands.find((b) => b.id === S.defaultBrand) || S.brands[0];
+}
+function showBrandName() {
   const b = S.brand;
-  $('bChannel').value = b.channel || '';
-  $('bHandle').value = b.handle || '';
-  $('bCta').value = b.cta || '';
-  $('bLinks').value = (b.links || []).join('\n');
-  let logo = b.logo || '';
+  $('openBrand').innerHTML = b?.logo
+    ? `<span class="brand-dot" style="background-image:url('${esc(b.logo)}')"></span>${esc(b.channel || 'Channel')}`
+    : `${esc(b?.channel || 'Channel')} &amp; links`;
+  $('openBrand').title = 'Channel shown on this video\'s shorts. Click to switch channel or edit it.';
+}
+// a video without a channel yet gets the current default, so switching later doesn't change it
+function pickProjectBrand() {
+  if (!S.project.brand_id || !S.brands.some((b) => b.id === S.project.brand_id)) {
+    S.project.brand_id = S.defaultBrand;
+    api(`/api/projects/${S.project.id}`, { method: 'PATCH', body: { brand_id: S.project.brand_id } }).catch(() => {});
+  }
+  S.brand = currentBrand();
+  showBrandName();
+}
+async function useBrand(id) {
+  if (S.project) {
+    await api(`/api/projects/${S.project.id}`, { method: 'PATCH', body: { brand_id: id } });
+    S.project.brand_id = id;
+  }
+  S.defaultBrand = id;
+  S.brand = currentBrand();
+  showBrandName();
+  refreshStageEdit();
+  if (S.project) { S.dirty = true; renderTemplates(); }
+}
+
+function openBrand() {
+  let sel = S.brand.id;
+  let logo = '';
+  let dirty = false;
+  const draw = () => {
+    $('brandList').innerHTML = S.brands.map((b) => `
+      <button type="button" class="brand-card ${b.id === sel ? 'on' : ''}" data-id="${b.id}">
+        <span class="brand-dot big" style="${b.logo ? `background-image:url('${esc(b.logo)}')` : ''}">${b.logo ? '' : esc((b.channel || '?').slice(0, 1))}</span>
+        <span class="bn">${esc(b.channel || 'Untitled')}</span>
+        ${b.id === S.brand.id && S.project ? '<span class="bused">this video</span>' : ''}
+      </button>`).join('') + '<button type="button" class="brand-card add" id="brandAdd"><span class="brand-dot big">+</span><span class="bn">New channel</span></button>';
+    $('brandList').querySelectorAll('.brand-card[data-id]').forEach((el) => {
+      el.onclick = async () => { if (el.dataset.id === sel) return; await saveForm(); sel = el.dataset.id; fill(); draw(); };
+    });
+    $('brandAdd').onclick = async () => {
+      await saveForm();
+      const b = await api('/api/brands', { method: 'POST', body: { channel: 'New channel' } });
+      S.brands.push(b); sel = b.id; fill(); draw();
+      $('bChannel').focus(); $('bChannel').select();
+    };
+    $('bDelete').hidden = S.brands.length <= 1;
+    $('bSave').textContent = S.project ? (sel === S.brand.id ? 'Save' : 'Use for this video') : 'Save';
+  };
+  const fill = () => {
+    const b = S.brands.find((x) => x.id === sel);
+    $('bChannel').value = b.channel || '';
+    $('bHandle').value = b.handle || '';
+    $('bCta').value = b.cta || '';
+    $('bLinks').value = (b.links || []).join('\n');
+    logo = b.logo || '';
+    showLogo();
+    dirty = false;
+  };
   const showLogo = () => { $('logoPrev').style.backgroundImage = logo ? `url(${logo})` : ''; };
-  showLogo();
+  const form = () => ({ channel: $('bChannel').value, handle: $('bHandle').value, cta: $('bCta').value, logo,
+    links: $('bLinks').value.split('\n').map((x) => x.trim()).filter(Boolean).slice(0, 3) });
+  async function saveForm() {
+    if (!dirty) return;
+    const b = await api(`/api/brands/${sel}`, { method: 'PUT', body: form() });
+    S.brands = S.brands.map((x) => (x.id === b.id ? b : x));
+    if (S.brand.id === b.id) { S.brand = b; showBrandName(); refreshStageEdit(); if (S.project) { S.dirty = true; renderTemplates(); } }
+    dirty = false;
+  }
+  ['bChannel', 'bHandle', 'bCta', 'bLinks'].forEach((id) => { $(id).oninput = () => { dirty = true; }; });
+  $('bChannel').addEventListener('input', () => { const n = $('brandList').querySelector('.brand-card.on .bn'); if (n) n.textContent = $('bChannel').value || 'Untitled'; });
   $('logoBtn').onclick = () => $('logoFile').click();
-  $('logoClear').onclick = () => { logo = ''; showLogo(); };
+  $('logoClear').onclick = () => { logo = ''; dirty = true; showLogo(); };
   $('logoFile').onchange = async () => {
     const f = $('logoFile').files[0];
+    $('logoFile').value = '';
     if (!f) return;
-    try { logo = (await uploadFile('/api/assets', f, 'file')).url; showLogo(); } catch (e) { toast(e.message, true); }
+    try { logo = (await uploadFile('/api/assets', f, 'file')).url; dirty = true; showLogo(); } catch (e) { toast(e.message, true); }
+  };
+  $('bDelete').onclick = async () => {
+    const b = S.brands.find((x) => x.id === sel);
+    if (!confirm(`Delete the channel “${b.channel}”? Videos that use it switch to another channel.`)) return;
+    try {
+      const data = await api(`/api/brands/${sel}`, { method: 'DELETE' });
+      S.brands = data.brands; S.defaultBrand = data.default;
+      if (S.brand.id === sel) await useBrand(S.defaultBrand);
+      sel = S.brand.id; fill(); draw();
+    } catch (e) { toast(e.message, true); }
   };
   $('bSave').onclick = async (e) => {
     e.preventDefault();
-    S.brand = await api('/api/brand', {
-      method: 'PUT',
-      body: { channel: $('bChannel').value, handle: $('bHandle').value, cta: $('bCta').value, logo, links: $('bLinks').value.split('\n').map((x) => x.trim()).filter(Boolean).slice(0, 3) },
-    });
-    $('brandDlg').close();
-    toast('Channel details saved');
-    refreshStageEdit();
-    if (S.project) { S.dirty = true; renderTemplates(); }
+    try {
+      dirty = true; // always save what's in the form
+      await saveForm();
+      const switched = sel !== S.brand.id;
+      await useBrand(sel);
+      $('brandDlg').close();
+      toast(switched && S.project ? `All shorts of this video now show ${S.brand.channel}` : 'Channel saved');
+    } catch (err) { toast(err.message, true); }
   };
+  $('brandHint').textContent = S.project
+    ? 'Pick the channel for this video: every short in it shows that logo, name and links. Each channel is saved, so you can switch any time.'
+    : 'Save each of your channels here. When you open a video, pick which channel its shorts show.';
+  fill(); draw();
   $('brandDlg').showModal();
 }
 

@@ -116,9 +116,32 @@ def save_settings(data: dict) -> None:
     write_json(DATA / "settings.json", data)
 
 
-def load_brand() -> dict:
-    return {**DEFAULT_BRAND, **(read_json(DATA / "brand.json") or {})}
+# Several channels ("brands"): data/brands.json = {"brands": [...], "default": id}.
+# "default" is the channel used last; a new video starts with it. The old single
+# data/brand.json becomes the first channel.
+def load_brands() -> dict:
+    data = read_json(DATA / "brands.json")
+    if not data or not data.get("brands"):
+        first = {**DEFAULT_BRAND, **(read_json(DATA / "brand.json") or {}), "id": new_id()}
+        data = {"brands": [first], "default": first["id"]}
+        write_json(DATA / "brands.json", data)
+    if not any(b["id"] == data.get("default") for b in data["brands"]):
+        data["default"] = data["brands"][0]["id"]
+    data["brands"] = [{**DEFAULT_BRAND, **b} for b in data["brands"]]
+    return data
 
 
-def save_brand(data: dict) -> None:
-    write_json(DATA / "brand.json", data)
+def save_brands(data: dict) -> None:
+    write_json(DATA / "brands.json", data)
+
+
+def get_brand(bid: str | None = None) -> dict:
+    data = load_brands()
+    for b in data["brands"]:
+        if b["id"] == bid:
+            return b
+    return next(b for b in data["brands"] if b["id"] == data["default"])
+
+
+def load_brand() -> dict:  # the default channel (kept for older callers)
+    return get_brand()

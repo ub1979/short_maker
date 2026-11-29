@@ -281,6 +281,13 @@ async def patch_project(pid: str, request: Request):
     def fn(p):
         if "name" in body:
             p["name"] = str(body["name"])[:120]
+        if "brand_id" in body:
+            data = store.load_brands()
+            if not any(b["id"] == body["brand_id"] for b in data["brands"]):
+                raise HTTPException(400, "Unknown channel")
+            p["brand_id"] = body["brand_id"]
+            data["default"] = body["brand_id"]  # the next new video starts with this channel
+            store.save_brands(data)
         return p
     return store.update_project(pid, fn)
 
@@ -806,6 +813,56 @@ async def upload_asset(file: UploadFile):
 
 # ---------------- brand & settings ----------------
 
+def _brand_fields(brand: dict, body: dict) -> dict:
+    for k in ("channel", "handle", "logo", "cta"):
+        if k in body:
+            brand[k] = str(body[k])[:300]
+    if isinstance(body.get("links"), list):
+        brand["links"] = [str(x)[:200] for x in body["links"]][:4]
+    return brand
+
+
+@app.get("/api/brands")
+def list_brands():
+    return store.load_brands()
+
+
+@app.post("/api/brands")
+async def add_brand(request: Request):
+    body = await request.json()
+    data = store.load_brands()
+    brand = _brand_fields({**store.DEFAULT_BRAND, "channel": "New channel", "handle": "", "links": [], "logo": "",
+                           "id": store.new_id()}, body)
+    data["brands"].append(brand)
+    store.save_brands(data)
+    return brand
+
+
+@app.put("/api/brands/{bid}")
+async def put_brand_by_id(bid: str, request: Request):
+    body = await request.json()
+    data = store.load_brands()
+    brand = next((b for b in data["brands"] if b["id"] == bid), None)
+    if not brand:
+        raise HTTPException(404, "Channel not found")
+    _brand_fields(brand, body)
+    store.save_brands(data)
+    return brand
+
+
+@app.delete("/api/brands/{bid}")
+def delete_brand(bid: str):
+    data = store.load_brands()
+    if len(data["brands"]) <= 1:
+        raise HTTPException(400, "Keep at least one channel.")
+    data["brands"] = [b for b in data["brands"] if b["id"] != bid]
+    if data["default"] == bid:
+        data["default"] = data["brands"][0]["id"]
+    store.save_brands(data)
+    # videos that used it fall back to the default channel
+    return data
+
+
 @app.get("/api/brand")
 def get_brand():
     return store.load_brand()
@@ -813,14 +870,12 @@ def get_brand():
 
 @app.put("/api/brand")
 async def put_brand(request: Request):
+    """Older single-channel API: edits the default channel."""
     body = await request.json()
-    brand = store.load_brand()
-    for k in ("channel", "handle", "logo", "cta"):
-        if k in body:
-            brand[k] = str(body[k])[:300]
-    if isinstance(body.get("links"), list):
-        brand["links"] = [str(x)[:200] for x in body["links"]][:4]
-    store.save_brand(brand)
+    data = store.load_brands()
+    brand = next(b for b in data["brands"] if b["id"] == data["default"])
+    _brand_fields(brand, body)
+    store.save_brands(data)
     return brand
 
 
@@ -877,7 +932,7 @@ async def chat(request: Request):
     conn = _connection(None)
     try:
         import asyncio
-        return await asyncio.to_thread(ai.chat, conn, project, store.load_brand(), body.get("templates", []),
+        return await asyncio.to_thread(ai.chat, conn, project, store.get_brand(project.get("brand_id")), body.get("templates", []),
                                        body.get("selected"), body.get("messages", []),
                                        body.get("design") if isinstance(body.get("design"), dict) else None)
     except ai.AIError as e:

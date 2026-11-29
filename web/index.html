@@ -212,8 +212,9 @@
 <!-- MODALS -->
 <dialog id="brandDlg" class="dlg">
   <form method="dialog">
-    <h2>Channel &amp; links</h2>
-    <p class="hint">Shown on every short (each template decides where).</p>
+    <h2>Channels</h2>
+    <p class="hint" id="brandHint">Shown on every short (each template decides where).</p>
+    <div class="brand-list" id="brandList"></div>
     <div class="brand-logo">
       <div class="logo-prev" id="logoPrev"></div>
       <div>
@@ -226,7 +227,7 @@
     <label class="field">Handle <input id="bHandle" placeholder="@name"></label>
     <label class="field">Call to action <input id="bCta" placeholder="Full video on the channel"></label>
     <label class="field">Links (one per line, max 3) <textarea id="bLinks" rows="3"></textarea></label>
-    <div class="dlg-actions"><button type="button" class="ghost" onclick="this.closest('dialog').close()">Cancel</button><button value="ok" class="accent-btn" id="bSave">Save</button></div>
+    <div class="dlg-actions"><button type="button" class="ghost danger" id="bDelete">Delete channel</button><span class="spacer"></span><button type="button" class="ghost" onclick="this.closest('dialog').close()">Cancel</button><button value="ok" class="accent-btn" id="bSave">Save</button></div>
   </form>
 </dialog>
 
