@@ -469,3 +469,12 @@ kbd { font-family: var(--mono); font-size: 11px; border: 1px solid var(--line2);
 .brand-dot.big { width: 40px; height: 40px; margin: 0; font-size: 17px; }
 .dlg-actions .danger { color: var(--red); }
 .dlg-actions .danger:hover { border-color: var(--red); color: var(--red); }
+
+.capedit.lyr .caprow .tsin { width: 74px; flex: none; background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 4px 5px; font-size: 11px; color: var(--dim); text-align: center; cursor: ns-resize; }
+.capedit.lyr .caprow .tsin:hover { border-color: var(--line); color: var(--text); }
+.capedit.lyr .caprow .tsin:focus { outline: none; border-color: var(--amber); background: var(--panel2); color: var(--amber); cursor: text; }
+.caprow .capnow { background: none; border: 0; color: var(--dim); cursor: pointer; font-size: 13px; padding: 3px; border-radius: 5px; flex: none; }
+.caprow .capnow:hover { color: var(--amber); background: rgba(255,176,32,.12); }
+.caprow .capnow:disabled, .caprow .tsin:disabled { opacity: .3; cursor: default; }
+.capshift { display: inline-flex; align-items: center; gap: 4px; color: var(--dim); font-size: 11.5px; flex-wrap: wrap; }
+.capshift .small { padding: 2px 7px; font-size: 11px; }

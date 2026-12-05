@@ -7,7 +7,7 @@ import {
 import { buildRenderForm } from './export.js';
 import { renderDesignForm, setPath, getPath, SCHEMA } from './design.js';
 import { openSettings, activeConnectionLabel } from './settings.js';
-import { initLyrics, resetLyricsView, renderLyrics, highlightLyrics, lyricsKey, autoState, focusLyricAt, lyricsRestored, ensureLyricIds, saveLyricsNow } from './lyrics.js';
+import { initLyrics, resetLyricsView, renderLyrics, highlightLyrics, lyricsKey, autoState, focusLyricAt, lyricsRestored, ensureLyricIds, saveLyricsNow, lyricsEdited } from './lyrics.js';
 import { initStageEdit, refreshStageEdit } from './stage-edit.js';
 import { initRenderQueue, rqStart, rqPreparing, rqPosted, rqFailed, rqUpdate, rqReset, rqBusy } from './render-queue.js';
 
@@ -391,7 +391,7 @@ function renderLyricEditor(c, box) {
   box.hidden = false;
   box.classList.add('lyr');
   $('capTitle').textContent = 'Edit lyrics in this short';
-  $('capHint').innerHTML = 'Changes here are for <b>this short only</b>. Edit a line and press Enter, ✕ hides it here, ↺ puts it back. To change the lyrics for every short, use My lyrics. ⌘Z undoes.';
+  $('capHint').innerHTML = 'Words: changes are for <b>this short only</b>. Edit a line and press Enter, ✕ hides it here, ↺ puts it back. <b>Times</b> fix when a line is sung, so they apply everywhere that line is used: type a time, use ↑/↓ or scroll (0.1 s, Shift 0.5 s), or play and press ◎ when the line starts. ⌘Z undoes.';
   const rows = clipLyricRows(S.project, c);
   $('capCount').textContent = `(${rows.filter((r) => !r.hidden).length})`;
   $('capList').innerHTML = rows.map((r, k) => {
@@ -400,11 +400,14 @@ function renderLyricEditor(c, box) {
     const back = r.hidden ? '<button class="capundo" title="Show this line again">&#8634;</button>'
       : r.edited ? '<button class="capundo" title="Back to the My lyrics text">&#8634;</button>' : '';
     return `<div class="caprow ${r.hidden ? 'hid' : ''} ${r.edited || r.extra ? 'own' : ''}" data-k="${k}" data-rel="${rel}">
-      <span class="ts" title="Jump here">${fmt(rel, 1)}</span>
-      <input dir="auto" value="${esc(r.text)}" ${r.hidden ? 'disabled title="Hidden in this short"' : ''}>${tag}
+      <input class="tsin mono" value="${fmt(r.start, 2)}" title="When this line starts in the video. Type a time, ↑/↓ or scroll to nudge (Shift: bigger steps)" ${r.hidden ? 'disabled' : ''}>
+      <button class="capnow" title="Start this line at the playhead (works while playing)" ${r.hidden ? 'disabled' : ''}>&#9678;</button>
+      <input class="txt" dir="auto" value="${esc(r.text)}" ${r.hidden ? 'disabled title="Hidden in this short"' : ''}>${tag}
       ${back}${r.hidden ? '' : `<button class="capdel" title="${r.extra ? 'Delete this line' : 'Hide in this short'}">&#10005;</button>`}</div>`;
   }).join('') + `<div class="capfoot">${rows.length ? '' : '<span class="dim">No lyric lines in this short yet.</span>'}
       <button class="small" id="capAddLine" title="Add a line to this short only, starting at the playhead">+ Line at playhead</button>
+      <span class="capshift" title="Move every line in this short earlier or later">Shift all lines
+        <button class="small" data-shift="-0.5">&minus;0.5s</button><button class="small" data-shift="-0.1">&minus;0.1s</button><button class="small" data-shift="0.1">+0.1s</button><button class="small" data-shift="0.5">+0.5s</button></span>
       <button class="link" id="capOpenLy">Edit for all shorts in My lyrics</button></div>`;
   const save = (body) => patchClip(c.id, body, `lyr-edit:${c.id}`).catch((e) => toast(e.message, true));
   const setEdit = (id, fn) => {
@@ -416,9 +419,37 @@ function renderLyricEditor(c, box) {
   $('capList').querySelectorAll('.caprow').forEach((row) => {
     const r = rows[+row.dataset.k];
     const l = r.line;
-    const inp = row.querySelector('input');
+    const inp = row.querySelector('input.txt');
     const original = inp.value;
-    row.querySelector('.ts').onclick = () => seek(r.start + 0.01);
+    const tin = row.querySelector('input.tsin');
+    const tOrig = tin.value;
+    tin.onfocus = () => { S.clipPlay = false; video.pause(); seek(r.start + 0.01); tin.select(); };
+    tin.onkeydown = (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); tin.blur(); }
+      else if (e.key === 'Escape') { tin.value = tOrig; tin.blur(); }
+      else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        e.preventDefault();
+        nudgeLine(r, (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 0.5 : 0.1), tin);
+      }
+    };
+    tin.addEventListener('wheel', (e) => {
+      if (tin.disabled) return;
+      e.preventDefault();
+      nudgeLine(r, (e.deltaY > 0 ? -1 : 1) * (e.shiftKey ? 0.5 : 0.1), tin);
+    }, { passive: false });
+    tin.onblur = () => {
+      if (tin.value === tOrig || tin.value === fmt(r.start, 2)) return;
+      const v = parseTime(tin.value);
+      if (v === null) { toast('Use a time like 0:12.5', true); tin.value = fmt(r.start, 2); return; }
+      setLineStart(c, r, v);
+      renderCaptionEditor();
+    };
+    row.querySelector('.capnow').onclick = (e) => {
+      e.currentTarget.blur();
+      setLineStart(c, r, video.currentTime, !video.paused); // while playing, keep playing
+      toast(`Line starts at ${fmt(video.currentTime, 2)}`);
+      renderCaptionEditor();
+    };
     inp.onfocus = () => { S.clipPlay = false; video.pause(); seek(r.start + 0.01); };
     inp.onkeydown = (e) => {
       if (e.key === 'Enter') { e.preventDefault(); inp.blur(); }
@@ -440,9 +471,52 @@ function renderLyricEditor(c, box) {
     const undo = row.querySelector('.capundo');
     if (undo) { undo.onmousedown = (e) => e.preventDefault(); undo.onclick = () => setEdit(l.id, () => null); }
   });
+  $('capList').querySelectorAll('[data-shift]').forEach((b) => {
+    b.onclick = () => shiftShortLines(c, rows.filter((x) => !x.hidden), +b.dataset.shift);
+  });
   $('capAddLine').onclick = () => addOwnLine(c, box);
   $('capOpenLy').onclick = () => focusLyricAt(video.currentTime);
 }
+// Move a lyric line to a new start time. A line from My lyrics moves there for every short
+// (it is sung at that moment whatever short shows it); a line only this short has moves here.
+function setLineStart(c, r, t, quiet) {
+  t = Math.round(Math.max(0, Math.min(t, S.project.source.duration - 0.1)) * 100) / 100;
+  if (r.extra) {
+    const extra = (c.lyric_extra || []).map((x) => (x.id === r.line.id ? { ...x, start: t } : x));
+    r.start = t; r.line.start = t;
+    patchClip(c.id, { lyric_extra: extra }, `lyr-time:${c.id}`).catch((e) => toast(e.message, true));
+  } else {
+    const l = r.line;
+    const delta = t - l.start;
+    l.start = t;
+    if (Number.isFinite(l.end)) l.end = Math.round(Math.max(t + 0.3, l.end + delta) * 100) / 100;
+    delete l.est; delete l.heard; // now it's your own time: Auto-sync keeps it
+    r.start = t;
+    lyricsEdited();
+  }
+  if (!quiet) seek(t + 0.01);
+}
+function nudgeLine(r, dt, tin) {
+  const c = selClip();
+  if (!c) return;
+  video.pause(); S.clipPlay = false;
+  setLineStart(c, r, r.start + dt);
+  tin.value = fmt(r.start, 2);
+}
+function shiftShortLines(c, rows, dt) {
+  if (!rows.length) return;
+  const own = rows.filter((r) => r.extra), shared = rows.filter((r) => !r.extra);
+  for (const r of shared) setLineStart(c, r, r.start + dt, true);
+  if (own.length) {
+    const ids = new Set(own.map((r) => r.line.id));
+    const extra = (c.lyric_extra || []).map((x) => (ids.has(x.id) ? { ...x, start: Math.max(0, Math.round((x.start + dt) * 100) / 100) } : x));
+    patchClip(c.id, { lyric_extra: extra }, `lyr-time:${c.id}`).catch((e) => toast(e.message, true));
+  }
+  document.activeElement?.blur();
+  renderCaptionEditor();
+  toast(`All ${rows.length} lines moved ${dt > 0 ? 'later' : 'earlier'} by ${Math.abs(dt)}s`);
+}
+
 // a new line that only this short shows: type it in a temporary row
 function addOwnLine(c, box) {
   const t = Math.max(c.start, Math.min(video.currentTime, c.end - 0.5));
